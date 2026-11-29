@@ -280,3 +280,16 @@ Records are history: an older record is not edited when a newer one changes it. 
   (the answer for another preset refused without a change, the save carrying its index, the empty and missing
   lists), `npm run typecheck`, the three browser checks; `scripts/e2e/ge150_pro_flows.py` saves 14C after selecting it
   from the banks and checks its own range (20–80 in the simulated pedal) in the `C3`.
+- **E-035 · 2026-11-29 · Klaus** — **Timeouts on every job and on the long steps.** "Timeouts on the tests": a hung
+  job now fails in reasonable time instead of running for GitHub's default six hours. Every job in
+  `.github/workflows/` has a `timeout-minutes` of about 2–3 times its longest successful run, rounded up, at least 10
+  minutes; test suites, soaks, browser checks, browser installs and builds have a step limit of about 2–3 times their
+  longest, at least 5 minutes. Measured from up to the last 50 successful runs of each workflow (GitHub's API: job and step
+  times, the wait for a runner not counted, as GitHub does not count it either).
+
+  | Job | Longest run (min) | Job limit (min) | Long steps: longest → limit (min) |
+  | --- | --- | --- | --- |
+  | test | 0.4 | 10 | npm test → 5 |
+  | e2e | 5.0 | 15 | run-all.sh 0.7 → 5; Chrome install 3.9 → 10 |
+  | codeql-scan | 1.5 | 15 | analyze 0.7 → 10 |
+  | codeql | 0.1 | 10 |  |
