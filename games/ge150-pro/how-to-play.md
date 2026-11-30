@@ -89,3 +89,4 @@ accented). The board's **Click volume** setting sets its loudness.
 
 - The game never sends a factory reset or a firmware update to the pedal.
 - A remote player's board shows what happens but cannot control the pedal; it stays at the table.
+- A companion web app, the [GE150 Pro editor](https://klaushofrichter.github.io/ge150pro-editor/), configures the pedal's presets from a browser on a computer the pedal is connected to. Only one program can use the pedal at a time: disconnect it on the board first (tap **Connected**).

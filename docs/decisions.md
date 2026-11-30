@@ -293,3 +293,8 @@ Records are history: an older record is not edited when a newer one changes it. 
   | e2e | 5.0 | 15 | run-all.sh 0.7 → 5; Chrome install 3.9 → 10 |
   | codeql-scan | 1.5 | 15 | analyze 0.7 → 10 |
   | codeql | 0.1 | 10 |  |
+
+- **E-036 · 2026-11-30 · Klaus** — **The rules name the companion web editor.** Klaus: "mention under "Good to know" also
+  that there is a companion web app that allows to configure the presets https://klaushofrichter.github.io/ge150pro-editor/".
+  *Good to know* in `how-to-play.md` (the phone's Rules sheet and the website's game page) links the GE150 Pro editor
+  and says to disconnect the pedal on the board first, since one program at a time can use it.
