@@ -25,6 +25,7 @@ env:
 
 jobs:
   test:
+    timeout-minutes: 10
     runs-on: ${{ vars.CI_RUNNER == 'self' && fromJSON('["self-hosted","ci-private"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -43,6 +44,7 @@ jobs:
         run: node .games-service/scripts/check-game-versions.ts --base "origin/${{ github.base_ref }}"
       # Rules, protocol library, bundle, rules for players, and that the committed assets/ge150.js is current.
       - run: npm test
+        timeout-minutes: 5
       # noEmit over the game, the library, tests and scripts: vitest strips types, so nothing else checks them.
       - run: npm run typecheck
       # `high`, so a moderate advisory whose only fix is a major upgrade cannot wedge unrelated merges.
@@ -50,6 +52,7 @@ jobs:
       - run: node .games-service/scripts/npm-audit.mjs
 
   e2e:
+    timeout-minutes: 15
     runs-on: ${{ vars.CI_RUNNER == 'self' && fromJSON('["self-hosted","ci-private"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -65,8 +68,10 @@ jobs:
       - run: pip install -r scripts/e2e/requirements.txt
       # Tables run Google Chrome, so the browser checks do too (WebHID is Chrome's).
       - run: python -m playwright install --with-deps chrome
+        timeout-minutes: 10
       # A simulated pedal (scripts/e2e/fake_pedal.js) stands in for the GE150 Pro: CI has no hardware.
       - run: scripts/e2e/run-all.sh e2e-out
+        timeout-minutes: 5
         env:
           E2E_BROWSER: chrome
       - if: always()
@@ -77,6 +82,7 @@ jobs:
           retention-days: 14
 
   codeql-scan:
+    timeout-minutes: 15
     runs-on: ${{ vars.CI_RUNNER == 'self' && fromJSON('["self-hosted","ci-private"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -97,6 +103,7 @@ jobs:
           config-file: .github/codeql/codeql-config.yml
       # Private repositories cannot upload results (no Advanced Security): the gate below reads the SARIF instead.
       - uses: github/codeql-action/analyze@v4
+        timeout-minutes: 10
         with:
           upload: never
           output: sarif-results
@@ -107,6 +114,7 @@ jobs:
   codeql:
     if: always()
     needs: codeql-scan
+    timeout-minutes: 10
     runs-on: ${{ vars.CI_RUNNER == 'self' && fromJSON('["self-hosted","ci-private"]') || 'ubuntu-latest' }}
     steps:
       - env:
