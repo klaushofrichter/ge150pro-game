@@ -31,10 +31,9 @@ export interface Config {
 
 /**
  * Something the board does on the pedal for the phone, numbered so the board does each once (E-003). A save names the
- * preset the phone asked about, and the board stores only while that one plays (E-034); one without `index` (logs
- * from before) stores the current preset.
+ * preset the phone asked about, and the board stores only while that one plays (E-034).
  */
-export type NewCommand = { kind: "select"; index: number } | { kind: "apply"; config: Config } | { kind: "save"; index?: number };
+export type NewCommand = { kind: "select"; index: number } | { kind: "apply"; config: Config } | { kind: "save"; index: number };
 
 /** Where a "save unsaved changes before switching?" question is open (E-021): the other screen may not switch meanwhile. */
 export type Confirming = "board" | "deck" | null;
@@ -94,8 +93,8 @@ export interface State {
   click: Click;
   /** For the summary. */
   stats: { recalls: number; applied: number; switched: number; captured: number };
-  /** An open "save before switching?" question (E-021); missing in games saved before it. */
-  confirming?: Confirming;
+  /** An open "save before switching?" question (E-021). */
+  confirming: Confirming;
 }
 
 const PRESETS = 200;
@@ -157,14 +156,15 @@ const BOARD_ASKS = "The board is asking about unsaved changes";
 
 /**
  * The phone's answer to its own question: the question closes, and with `save` the board first stores the preset it
- * asked about (a "save" command before the switch). `saveIndex` names that preset; an answer about one that no longer
- * plays is refused (E-034). Without it (logs from before) the answer is about the current preset.
+ * asked about (a "save" command before the switch). `saveIndex` names that preset, and a save needs it; an answer
+ * about one that no longer plays is refused (E-034).
  */
 function answered(state: State, p: Record<string, unknown>): State | { reject: string } {
+  if (p.save === true && !("saveIndex" in p)) return { reject: "Which preset to save is missing" };
   const index = "saveIndex" in p ? int(p.saveIndex, 1, PRESETS) : state.pedal.current;
-  if (index !== state.pedal.current) return { reject: "The question was about another preset: the pedal has switched" };
+  if (index === null || index !== state.pedal.current) return { reject: "The question was about another preset: the pedal has switched" };
   const s = state.confirming === "deck" ? { ...state, confirming: null } : state;
-  return p.save === true ? queue(s, "saveIndex" in p ? { kind: "save", index: index! } : { kind: "save" }) : s;
+  return p.save === true ? queue(s, { kind: "save", index }) : s;
 }
 
 function queue(state: State, cmd: NewCommand): State {
@@ -241,7 +241,7 @@ function view(s: State) {
     /** The click's tempo now: the pedal drum machine's when following it, else its own. */
     tempo: s.click.follow && s.pedal.rhythm?.bpm ? s.pedal.rhythm.bpm : s.click.bpm,
     quickSlots: QUICK_SLOTS,
-    confirming: s.confirming ?? null,
+    confirming: s.confirming,
   };
 }
 
@@ -367,7 +367,7 @@ export default defineGame<State>({
         // a screen opens or closes its "save before switching?" question; the other screen may not switch meanwhile
         const from = p.from === "board" || p.from === "deck" ? p.from : null;
         if (!from || typeof p.on !== "boolean") return { reject: "Unknown question" };
-        const now = state.confirming ?? null;
+        const now = state.confirming;
         if (p.on) {
           if (now && now !== from) return { reject: now === "board" ? BOARD_ASKS : "The phone is asking about unsaved changes" };
           return now === from ? { state } : { state: { ...state, confirming: from } };

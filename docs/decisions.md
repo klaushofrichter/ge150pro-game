@@ -12,6 +12,7 @@ Records are history: an older record is not edited when a newer one changes it. 
 | Earlier | Changed by | What changed |
 | --- | --- | --- |
 | E-010 | E-016 | `docs/protocol.md` is written for the game, no longer generated from the research |
+| E-021, E-034 | E-037 | No fallbacks for logs from before them: `confirming` is always in the state; a "save and switch" names its preset |
 
 - **E-001 · 2026-11-13 · Klaus** — A Mooer GE150 Pro connected to the table by USB becomes a game for Game Table, in
   this repository's `games/` folder (an extra game repository, like synth-game): one player at the table on South, no
@@ -298,3 +299,13 @@ Records are history: an older record is not edited when a newer one changes it. 
   that there is a companion web app that allows to configure the presets https://klaushofrichter.github.io/ge150pro-editor/".
   *Good to know* in `how-to-play.md` (the phone's Rules sheet and the website's game page) links the GE150 Pro editor
   and says to disconnect the pedal on the board first, since one program at a time can use it.
+
+- **E-037 · 2026-11-30 · Klaus** — **Old logs are no longer replayed: their compatibility code goes.** Klaus: "I am
+  OK to have breaking changes in the games logs, as long as these are homogeneous across all games", and "you can
+  cut-over regarding the logs any time today". games-service D-355 records a log format number and refuses to replay or
+  resume logs and saves from before the cut-over, for every game alike, so code kept only for them is dead.
+  *Implementation (Claude):* `confirming` (E-021) is a required field of the state, read without a fallback. A phone's
+  "Save and switch" answer must name the preset it asked about (`saveIndex`, E-034): one without it, which only logs
+  from before E-034 had, is refused ("Which preset to save is missing") instead of saving the current preset, and a
+  queued `save` command always carries its `index`, so the board no longer has a path for one without. The phone
+  always sent the index since E-034, so play is unchanged. Nothing about the pedal or its protocol changes.
