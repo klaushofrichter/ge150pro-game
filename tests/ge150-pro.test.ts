@@ -87,7 +87,7 @@ describe("GE150 Pro", () => {
     // the phone asks, then answers "save and switch": the board saves first, then selects, and the question closes
     expect(rt.submit(0, { name: "confirm", payload: { from: "deck", on: true } }, "human")).toEqual({ ok: true });
     expect(rt.submit(0, { name: "confirm", payload: { from: "board", on: true } }, "board")).toMatchObject({ ok: false });
-    expect(rt.submit(0, { name: "select", payload: { step: 1, save: true } }, "human")).toEqual({ ok: true });
+    expect(rt.submit(0, { name: "select", payload: { step: 1, save: true, saveIndex: 5 } }, "human")).toEqual({ ok: true });
     expect(v().commands.map((c: any) => c.kind)).toEqual(["save", "select"]);
     expect(v().confirming).toBe(null);
     // a footswitch on the pedal makes an open question moot
@@ -137,10 +137,10 @@ describe("GE150 Pro", () => {
     expect(rt.submit(0, { name: "select", payload: { step: 1, save: true, saveIndex: 6 } }, "human")).toEqual({ ok: true });
     expect(v().commands.map(({ n, ...c }: any) => c)).toEqual([{ kind: "save", index: 6 }, { kind: "select", index: 7 }]);
     expect(v().confirming).toBe(null);
-    // an answer from before the index (old logs replay): about the current preset, as then
-    expect(rt.submit(0, { name: "select", payload: { step: 1, save: true } }, "human")).toEqual({ ok: true });
-    expect(v().commands.at(-2)).toMatchObject({ kind: "save" });
-    expect(v().commands.at(-2)).not.toHaveProperty("index");
+    // a save without the preset it is about is refused and changes nothing (E-037)
+    const asked = JSON.stringify(rt.state);
+    expect(rt.submit(0, { name: "select", payload: { step: 1, save: true } }, "human")).toEqual({ ok: false, reason: "Which preset to save is missing" });
+    expect(JSON.stringify(rt.state)).toBe(asked);
   });
 
   it("keeps the modules' values the board reports with the chain, and drops malformed ones (E-024)", () => {

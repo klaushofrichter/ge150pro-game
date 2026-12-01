@@ -538,10 +538,10 @@ export function mount(root, ctx) {
     busy = busy.then(job).catch(() => {});
   }
 
-  /** The phone's "Save and switch": stores only the preset it asked about (`index`; none in logs from before: the
-   * current one), never one the pedal switched to meanwhile (E-034). */
+  /** The phone's "Save and switch": stores only the preset it asked about (`index`), never one the pedal switched to
+   * meanwhile (E-034). */
   async function savePhoneAsked(index) {
-    if (index !== undefined && index !== current) {
+    if (index !== current) {
       notice(`not saved: the phone asked about ${lib.presetLabel(index)}, the pedal plays ${lib.presetLabel(current)}`);
       return;
     }
