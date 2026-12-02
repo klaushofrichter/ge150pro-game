@@ -332,3 +332,4 @@ Records are history: an older record is not edited when a newer one changes it. 
   image, the browser's system packages (`playwright install --with-deps`), Google Chrome's stable channel and
   Playwright's own Python dependencies count as the runner's. PRs into `main` and the weekly run only record. Tests:
   `.github/scripts/already-tested.test.sh`, run by `test`.
+
