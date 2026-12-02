@@ -29,7 +29,7 @@ env:
   # both; anything else runs the full suite. Every run records its tree and setup. See .github/scripts/already-tested.sh.
   # `codeql` always runs: CodeQL's own version is not pinned, so its result is not the same setup.
   GATE_RELEASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'production' }}
-  GATE_CHECKS: test e2e
+  GATE_CHECKS: test, e2e
   GATE_RUNS_ANYWAY: codeql
   GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   GATE_MAIN: main
