@@ -43,7 +43,7 @@ MAIN=${GATE_MAIN:-main}
 BASE=${GATE_BASE:-production}
 MAX_HEADS=10
 
-reason=""
+reason="" required_from=""
 evidence_head="" evidence_run="" evidence_jobs=""
 
 # GET $API/$1 into $api_body; non-zero unless it answers 200 with JSON (the HTTP status is in $api_status).
@@ -127,8 +127,11 @@ gate() {
     for r in $required; do
       has_word "$r" "$CHECKS" || has_word "$r" "$RUNS_ANYWAY" || { reason="required check '$r' is not covered by the gate"; return 1; }
     done
+    required_from="branch protection on $BASE requires: $(echo $required)"
   elif [ "$api_status" != 403 ] && [ "$api_status" != 404 ]; then
     reason="the API did not answer for branch $BASE (HTTP $api_status)"; return 1
+  else
+    required_from="branch protection on $BASE is not readable here (HTTP $api_status): the workflow's list"
   fi
 
   api "repos/$REPO/commits?sha=$(urlencode "$MAIN")&per_page=30" || { reason="the API did not answer for $MAIN's commits (HTTP $api_status)"; return 1; }
@@ -184,6 +187,8 @@ main() {
         echo "The same code (tree \`$tree\`) with the same setup (\`$setup\`) passed every gated check there:"
         echo
         printf '%s' "$evidence_jobs"
+        echo
+        echo "Gated: $CHECKS; always run on release PRs: ${RUNS_ANYWAY:-none}; ${required_from:-}."
         echo
         echo "The remaining steps of this job were skipped (\`.github/scripts/already-tested.sh\`)."
       } >> "$SUMMARY"

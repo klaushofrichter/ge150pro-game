@@ -2,6 +2,8 @@
 # Tests for already-tested.sh: a stub curl answers the GitHub API from files, a local repository stands in for
 # games-service. Run: .github/scripts/already-tested.test.sh
 set -euo pipefail
+# Without jq the gate cannot read the API, so it always runs the full suite; there is nothing else to test.
+command -v jq >/dev/null || { echo "::warning::already-tested.test.sh skipped: no jq on this runner"; exit 0; }
 GATE="$(cd "$(dirname "$0")" && pwd)/already-tested.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -89,7 +91,7 @@ base_world() {
 
 run_gate() { # run_gate [release=true]; leaves the outputs in $OUTPUT and the summary in $SUMMARY_FILE
   OUTPUT=$(mktemp "$WORK/out.XXXX") SUMMARY_FILE=$(mktemp "$WORK/sum.XXXX")
-  (cd "$WORK/repo" && env GITHUB_OUTPUT="$OUTPUT" GITHUB_STEP_SUMMARY="$SUMMARY_FILE" GITHUB_REPOSITORY=o/r \
+  (cd "$WORK/repo" && env -u GAMES_SERVICE_REF GITHUB_OUTPUT="$OUTPUT" GITHUB_STEP_SUMMARY="$SUMMARY_FILE" GITHUB_REPOSITORY=o/r \
     GITHUB_SHA="$SHA" GITHUB_TOKEN=x GATE_RELEASE="${1:-true}" GATE_CHECK=test GATE_CHECKS="test e2e" \
     GATE_RUNS_ANYWAY=codeql GATE_HEAD_SHA="$HEAD" GATE_MAIN=main GATE_BASE=production \
     GATE_GAMES_SERVICE_URL="$WORK/gs" GATE_SETUP_VARS="${SETUP_VARS:-}" GATE_UNPINNED="${UNPINNED:-}" \
@@ -117,6 +119,7 @@ grep -qx "games_service=$GS" "$OUTPUT" || { echo "FAIL games_service output"; fa
 base_world; run_gate
 expect "same tree and setup passed: already tested" true \
   "already tested on $PRHEAD with games-service $GS (run https://github.com/o/r/actions/runs/9101)"
+grep -qF "branch protection on production requires: test e2e codeql" "$SUMMARY_FILE" || { echo "FAIL the summary names the required checks"; fails=$((fails + 1)); }
 grep -q "title=Tested::" "$WORK/stdout" && { echo "FAIL an already-tested run must not record a tested tree"; fails=$((fails + 1)); }
 
 base_world
@@ -188,7 +191,7 @@ expect "a required check the gate does not cover: full suite" false "required ch
 base_world
 fixture "$R/branches/production" '{"message":"Resource not accessible by integration"}' 403
 run_gate
-expect "branch protection unreadable: the workflow's list" true "already tested on $PRHEAD"
+expect "branch protection unreadable: the workflow's list" true "not readable here (HTTP 403): the workflow's list"
 
 base_world
 UNPINNED="firmware packages" run_gate
