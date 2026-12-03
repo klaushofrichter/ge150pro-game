@@ -120,9 +120,20 @@ jobs:
       - run: pip install -r scripts/e2e/requirements.txt
         if: steps.gate.outputs.tested != 'true'
       # Tables run Google Chrome, so the browser checks do too (WebHID is Chrome's).
-      - run: python -m playwright install --with-deps chrome
+      # Google Chrome stable (a .deb) and its system libraries and fonts, all from apt (E-039, as games-service D-363 and
+      # D-375): apt tries each file again and waits for dpkg's lock, which an earlier attempt's apt-get can still hold; the
+      # install is tried up to three times. Only this setup is retried, never a check.
+      - name: Google Chrome and its system dependencies
         if: steps.gate.outputs.tested != 'true'
-        timeout-minutes: 10
+        timeout-minutes: 15
+        run: |
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "300";\n' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
+          for i in 1 2 3; do
+            timeout 270 python -m playwright install --with-deps chrome && exit 0
+            echo "::warning::installing Google Chrome and its system dependencies failed (attempt $i of 3)"
+            sleep $((i * 15))
+          done
+          exit 1
       # A simulated pedal (scripts/e2e/fake_pedal.js) stands in for the GE150 Pro: CI has no hardware.
       - run: scripts/e2e/run-all.sh e2e-out
         if: steps.gate.outputs.tested != 'true'

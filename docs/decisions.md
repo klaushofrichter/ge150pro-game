@@ -332,3 +332,15 @@ Records are history: an older record is not edited when a newer one changes it. 
   image, the browser's system packages (`playwright install --with-deps`), Google Chrome's stable channel and
   Playwright's own Python dependencies count as the runner's. PRs into `main` and the weekly run only record. Tests:
   `.github/scripts/already-tested.test.sh`, run by `test`.
+
+- **E-039 · 2026-12-03 · Claude** — **The browser's system packages from apt are retried, as games-service's (D-363,
+  D-375).** GitHub runners' Ubuntu mirrors sometimes time out while Playwright installs the browser's system packages,
+  failing the e2e job in its setup before any check runs (it happened on another game repository's release PR). Now the
+  e2e job installs Google Chrome stable (a .deb) and its system libraries and fonts in one step, both from apt, so the
+  whole `python -m playwright install --with-deps chrome` is the retried step: the step "Google Chrome and its system
+  dependencies" writes `/etc/apt/apt.conf.d/80-ci-retries` (`Acquire::Retries "5"`, http and https `Timeout "30"`,
+  `DPkg::Lock::Timeout "300"`, so apt tries each file again and waits for dpkg's lock, which an earlier attempt's
+  apt-get can still hold) and runs the install up to three times (`timeout 270` each, a warning and 15 or 30 seconds'
+  wait between, 15 minutes in all). Only this setup is retried, never a check. The step keeps the job's existing
+  conditions and order; no new cache. No game change, so no new version. *Implementation (Claude):*
+  `.github/workflows/checks.yml`.
