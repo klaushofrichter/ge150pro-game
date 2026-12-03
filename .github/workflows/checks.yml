@@ -92,7 +92,7 @@ jobs:
         if: steps.gate.outputs.tested != 'true'
 
   e2e:
-    timeout-minutes: 15
+    timeout-minutes: 35
     runs-on: ${{ vars.CI_RUNNER == 'self' && fromJSON('["self-hosted","ci-private"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -120,18 +120,27 @@ jobs:
       - run: pip install -r scripts/e2e/requirements.txt
         if: steps.gate.outputs.tested != 'true'
       # Tables run Google Chrome, so the browser checks do too (WebHID is Chrome's).
-      # Google Chrome stable (a .deb) and its system libraries and fonts, all from apt (E-039, as games-service D-363 and
-      # D-375): apt tries each file again and waits for dpkg's lock, which an earlier attempt's apt-get can still hold; the
-      # install is tried up to three times. Only this setup is retried, never a check.
+      # Google Chrome stable and its system libraries and fonts (E-039, E-041, as games-service D-363 and D-375): the
+      # libraries come from apt; Chrome's .deb is downloaded by Playwright's install script with curl from dl.google.com
+      # (no retry of its own) and installed with apt, so the whole install is the retried step.
+      # apt tries each file again; the install is tried up to three times, 15 and 30 s apart (about 18 minutes at
+      # most). A try ended by its time-out can leave dpkg interrupted and the apt-get it started as root still holding
+      # dpkg's lock: before each retry dpkg finishes its work (`dpkg --configure -a`, `apt-get -f install`), and apt
+      # waits up to 2 minutes for the lock, well within a try. As root (a self-hosted runner) no sudo. Only this setup
+      # is retried, never a check.
       - name: Google Chrome and its system dependencies
         if: steps.gate.outputs.tested != 'true'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
-          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "300";\n' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
+          SUDO=$([ "$(id -u)" = 0 ] || echo sudo)
+          printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "120";\n' | $SUDO tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           for i in 1 2 3; do
-            timeout 270 python -m playwright install --with-deps chrome && exit 0
+            if [ "$i" -gt 1 ]; then
+              sleep $(((i - 1) * 15))
+              $SUDO timeout -k 5 90 sh -c 'export DEBIAN_FRONTEND=noninteractive; dpkg --configure -a; apt-get -f install -y' || true
+            fi
+            timeout -k 10 270 python -m playwright install --with-deps chrome && exit 0
             echo "::warning::installing Google Chrome and its system dependencies failed (attempt $i of 3)"
-            sleep $((i * 15))
           done
           exit 1
       # A simulated pedal (scripts/e2e/fake_pedal.js) stands in for the GE150 Pro: CI has no hardware.
