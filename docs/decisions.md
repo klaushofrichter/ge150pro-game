@@ -13,6 +13,7 @@ Records are history: an older record is not edited when a newer one changes it. 
 | --- | --- | --- |
 | E-010 | E-016 | `docs/protocol.md` is written for the game, no longer generated from the research |
 | E-021, E-034 | E-037 | No fallbacks for logs from before them: `confirming` is always in the state; a "save and switch" names its preset |
+| E-039 | E-041 | The apt retry of the browser's system packages: dpkg's lock waited for 2 minutes, not 5; dpkg finishes an ended try's work before a retry; no wait after the last try; a 20-minute step; Google Chrome's .deb comes from dl.google.com, not apt |
 
 - **E-001 · 2026-11-13 · Klaus** — A Mooer GE150 Pro connected to the table by USB becomes a game for Game Table, in
   this repository's `games/` folder (an extra game repository, like synth-game): one player at the table on South, no
@@ -344,6 +345,7 @@ Records are history: an older record is not edited when a newer one changes it. 
   wait between, 15 minutes in all). Only this setup is retried, never a check. The step keeps the job's existing
   conditions and order; no new cache. No game change, so no new version. *Implementation (Claude):*
   `.github/workflows/checks.yml`.
+
 - **E-040 · 2026-12-03 · Claude** — **The pedal check waits for what the board draws in the next frame.** PR #82's
   `e2e` failed at "Connect pedal is offered in the bar" in `scripts/e2e/ge150_pro_pedal.py`, with the same Google
   Chrome (158.0.8127.107) that passed on main the same day; the same check on unchanged main failed once in three
@@ -356,3 +358,21 @@ Records are history: an older record is not edited when a newer one changes it. 
   wait for the condition (up to 5 s) instead of sampling it, and so does the board's off power button after an
   unplug, the same kind of check. The board is unchanged: one frame between the bar's text and its button is not
   visible to a player, and drawing once per frame keeps the pedal's module-by-module reports cheap.
+
+- **E-041 · 2026-12-03 · Claude** — **The apt retry of the browser's system packages, hardened (E-039).** A review of
+  E-039's step "Google Chrome and its system dependencies" found: apt waited up to 300 s for dpkg's lock, longer than a
+  try (`timeout 270`), so a try waiting for the lock of the try before it could never succeed; a try ended mid-install
+  left dpkg interrupted, which apt refuses until `dpkg --configure -a`; the loop also waited after its last try; it
+  always used `sudo`, though a job on a self-hosted runner can run as root; and the `e2e` job's cap was below the step's
+  worst case. Now apt waits at most 120 s for the lock (`DPkg::Lock::Timeout "120"`); each try is `timeout -k 10 270`
+  (killed 10 s after its SIGTERM); before the second and third try the step waits 15, then 30 s and, as root, runs
+  `dpkg --configure -a` and `apt-get -f install -y` (within `timeout -k 5 90`, failures ignored), so dpkg finishes what
+  an ended try left, and the apt-get that try started as root, which `timeout` cannot end, is bounded by apt's own
+  30-second time-outs while the next try waits for its lock; `sudo` is used only when not root
+  (`SUDO=$([ "$(id -u)" = 0 ] || echo sudo)`). The worst case is 3 × 280 s + 45 s + 2 × 95 s, about 18 minutes: the
+  step's cap goes from 15 to 20 minutes and the `e2e` job's from 15 to 35, enough for the setup, the browser, this step
+  and the browser checks with their own caps. E-039 also said Google Chrome came from apt: Playwright's install script
+  downloads Chrome's .deb with curl from dl.google.com, without retries of its own, and only installs it with apt. It
+  downloads afresh into `/tmp` every time, so a copy fetched beforehand would not be used; a failed download fails the
+  try, and the whole install is retried. The workflow's comment says so now. Only this setup is retried, never a check.
+  No game change, so no new version. *Implementation (Claude):* `.github/workflows/checks.yml`.
