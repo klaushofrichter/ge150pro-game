@@ -15,6 +15,8 @@ on:
 
 permissions:
   contents: read
+  checks: read # already-tested.sh: earlier check runs and what they recorded
+  pull-requests: read # already-tested.sh: the PRs that produced main's commits
 
 concurrency:
   group: checks-${{ github.ref }}
@@ -22,6 +24,17 @@ concurrency:
 
 env:
   GAMES_SERVICE_REF: ${{ github.event_name == 'schedule' && 'main' || '' }}
+  # Don't test the same code twice (E-038): on a release PR (main into production), `test` and `e2e` report
+  # "already tested" and skip their steps when the same Git tree with the same games-service commit already passed
+  # both; anything else runs the full suite. Every run records its tree and setup. See .github/scripts/already-tested.sh.
+  # `codeql` always runs: CodeQL's own version is not pinned, so its result is not the same setup.
+  GATE_RELEASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'production' }}
+  GATE_CHECKS: test, e2e
+  GATE_RUNS_ANYWAY: codeql
+  GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  GATE_MAIN: main
+  GATE_BASE: production
+  GATE_GAMES_SERVICE_URL: https://github.com/klaushofrichter/games-service
 
 jobs:
   test:
@@ -31,50 +44,92 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the game-version check compares with the branch the PR goes into
+      # Records the tree and setup this run tests; on a release PR, says whether they already passed (E-038).
+      - id: gate
+        run: .github/scripts/already-tested.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GATE_CHECK: test
       - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
       - run: npm ci
+        if: steps.gate.outputs.tested != 'true'
       # games-service (public): the runtime, host and SDK the game is tested against.
       - run: scripts/games-service.sh
+        if: steps.gate.outputs.tested != 'true'
+        env:
+          GAMES_SERVICE_REF: ${{ steps.gate.outputs.games_service || env.GAMES_SERVICE_REF }} # the commit the run records
       # A game's version changes exactly when its folder does (games-service D-127).
       - name: Game versions
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.gate.outputs.tested != 'true'
         run: node .games-service/scripts/check-game-versions.ts --base "origin/${{ github.base_ref }}"
+      # Already tested: the version check still runs, as it compares with production, not main. It needs only Node,
+      # so it comes alone from the games-service commit the gate resolved.
+      - name: Game versions (already tested)
+        if: steps.gate.outputs.tested == 'true'
+        env:
+          GS_SHA: ${{ steps.gate.outputs.games_service }}
+        run: |
+          git init -q "$RUNNER_TEMP/gs"
+          git -C "$RUNNER_TEMP/gs" fetch -q --depth 1 --filter=blob:none "$GATE_GAMES_SERVICE_URL" "$GS_SHA"
+          git -C "$RUNNER_TEMP/gs" show FETCH_HEAD:scripts/check-game-versions.ts > "$RUNNER_TEMP/check-game-versions.mts"
+          node "$RUNNER_TEMP/check-game-versions.mts" --base "origin/${{ github.base_ref }}"
+      # The gate's own tests (stub API, local games-service).
+      - run: .github/scripts/already-tested.test.sh
+        if: steps.gate.outputs.tested != 'true'
       # Rules, protocol library, bundle, rules for players, and that the committed assets/ge150.js is current.
       - run: npm test
+        if: steps.gate.outputs.tested != 'true'
         timeout-minutes: 5
       # noEmit over the game, the library, tests and scripts: vitest strips types, so nothing else checks them.
       - run: npm run typecheck
+        if: steps.gate.outputs.tested != 'true'
       # `high`, so a moderate advisory whose only fix is a major upgrade cannot wedge unrelated merges.
       # High-severity advisories stop the job, except the few games-service lets through for a while (its D-305).
       - run: node .games-service/scripts/npm-audit.mjs
+        if: steps.gate.outputs.tested != 'true'
 
   e2e:
     timeout-minutes: 15
     runs-on: ${{ vars.CI_RUNNER == 'self' && fromJSON('["self-hosted","ci-private"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
+      # Records the tree and setup this run tests; on a release PR, says whether they already passed (E-038).
+      - id: gate
+        run: .github/scripts/already-tested.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GATE_CHECK: e2e
       - uses: actions/setup-node@v7
+        if: steps.gate.outputs.tested != 'true'
         with:
           node-version: 26
           cache: npm
       - uses: actions/setup-python@v7
+        if: steps.gate.outputs.tested != 'true'
         with:
           python-version: "3.13"
       - run: npm ci
+        if: steps.gate.outputs.tested != 'true'
       - run: scripts/games-service.sh
+        if: steps.gate.outputs.tested != 'true'
+        env:
+          GAMES_SERVICE_REF: ${{ steps.gate.outputs.games_service || env.GAMES_SERVICE_REF }} # the commit the run records
       - run: pip install -r scripts/e2e/requirements.txt
+        if: steps.gate.outputs.tested != 'true'
       # Tables run Google Chrome, so the browser checks do too (WebHID is Chrome's).
       - run: python -m playwright install --with-deps chrome
+        if: steps.gate.outputs.tested != 'true'
         timeout-minutes: 10
       # A simulated pedal (scripts/e2e/fake_pedal.js) stands in for the GE150 Pro: CI has no hardware.
       - run: scripts/e2e/run-all.sh e2e-out
+        if: steps.gate.outputs.tested != 'true'
         timeout-minutes: 5
         env:
           E2E_BROWSER: chrome
-      - if: always()
+      - if: always() && steps.gate.outputs.tested != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: e2e-screenshots
