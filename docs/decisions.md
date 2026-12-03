@@ -344,3 +344,15 @@ Records are history: an older record is not edited when a newer one changes it. 
   wait between, 15 minutes in all). Only this setup is retried, never a check. The step keeps the job's existing
   conditions and order; no new cache. No game change, so no new version. *Implementation (Claude):*
   `.github/workflows/checks.yml`.
+- **E-040 · 2026-12-03 · Claude** — **The pedal check waits for what the board draws in the next frame.** PR #82's
+  `e2e` failed at "Connect pedal is offered in the bar" in `scripts/e2e/ge150_pro_pedal.py`, with the same Google
+  Chrome (158.0.8127.107) that passed on main the same day; the same check on unchanged main failed once in three
+  local runs, so neither the workflow change nor Chrome caused it. The board's `status()` writes the bar's text and
+  the notice panel at once, but `drawAll()`, which shows the bar's Connect pedal and switches the chain's module
+  power buttons on or off, runs with the next animation frame. The check waited for "No pedal" and then asked
+  `is_visible()` once, which reads the page at that instant: when the frame had not been drawn yet, the button was
+  still hidden. With animation frames delayed by 300 ms in the browser the old check failed every time.
+  *Implementation (Claude):* those checks use Playwright's `expect(...).to_be_visible()` / `to_be_disabled()`, which
+  wait for the condition (up to 5 s) instead of sampling it, and so does the board's off power button after an
+  unplug, the same kind of check. The board is unchanged: one frame between the bar's text and its button is not
+  visible to a player, and drawing once per frame keeps the pedal's module-by-module reports cheap.

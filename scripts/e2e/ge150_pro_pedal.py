@@ -12,7 +12,7 @@ import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, ".games-service", "scripts", "e2e"))
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 from common import errors, pick_game, start_table, wait  # noqa: E402
 from game_check import CHECK, TableCheck  # noqa: E402
 
@@ -65,8 +65,9 @@ def main():
             if deck.locator("#tab-game").count():
                 deck.locator("#tab-game").click()
             wait(lambda: "No pedal" in conn(board), 10, "the board to say there is no pedal")
-            assert board.locator(".gp-connect").is_visible(), "Connect pedal is offered in the bar"
-            assert board.locator(".gp-notice-connect").is_visible(), "and in the notice panel"
+            # The bar's text changes at once, its button with the next drawn frame (E-040): wait for both.
+            expect(board.locator(".gp-connect"), "Connect pedal is offered in the bar").to_be_visible()
+            expect(board.locator(".gp-notice-connect"), "and in the notice panel").to_be_visible()
             req = board.locator(".gp-req").inner_text()
             assert "GE150 Pro" in req and "V2.1.2 or newer" in req, f"the notice names the required device and firmware: {req}"
             deck.locator(".gd-tab[data-tab=config]").click()
@@ -83,8 +84,8 @@ def main():
             wait(lambda: "disconnected" in conn(board), 5, "the board to say the pedal was disconnected")
             wait(lambda: "disconnected" in phone_status(deck), 5, "the phone to say the pedal was disconnected")
             deck.locator(".gd-tab[data-tab=play]").click()
-            assert deck.locator(".gd-next").is_disabled(), "the phone's ◀ ▶ are off without a pedal"
-            assert board.locator(".gp-power[data-power='0']").is_disabled(), "the board's controls are off without a pedal"
+            expect(deck.locator(".gd-next"), "the phone's ◀ ▶ are off without a pedal").to_be_disabled()
+            expect(board.locator(".gp-power[data-power='0']"), "the board's controls are off without a pedal").to_be_disabled()
             board.evaluate("() => window.__pedal.plug()")
             wait(lambda: board.locator(".gp-dot[data-state=on]").count(), 20, "the board to reconnect by itself")
             deck.locator(".gd-next").click()
