@@ -13,6 +13,7 @@ Records are history: an older record is not edited when a newer one changes it. 
 | --- | --- | --- |
 | E-010 | E-016 | `docs/protocol.md` is written for the game, no longer generated from the research |
 | E-021, E-034 | E-037 | No fallbacks for logs from before them: `confirming` is always in the state; a "save and switch" names its preset |
+| E-039 | E-041 | The apt retry of the browser's system packages: dpkg's lock waited for 2 minutes, not 5; dpkg finishes an ended try's work before a retry; no wait after the last try; a 20-minute step; Google Chrome's .deb comes from dl.google.com, not apt |
 
 - **E-001 · 2026-11-13 · Klaus** — A Mooer GE150 Pro connected to the table by USB becomes a game for Game Table, in
   this repository's `games/` folder (an extra game repository, like synth-game): one player at the table on South, no
@@ -332,3 +333,67 @@ Records are history: an older record is not edited when a newer one changes it. 
   image, the browser's system packages (`playwright install --with-deps`), Google Chrome's stable channel and
   Playwright's own Python dependencies count as the runner's. PRs into `main` and the weekly run only record. Tests:
   `.github/scripts/already-tested.test.sh`, run by `test`.
+
+- **E-039 · 2026-12-03 · Claude** — **The browser's system packages from apt are retried, as games-service's (D-363,
+  D-375).** GitHub runners' Ubuntu mirrors sometimes time out while Playwright installs the browser's system packages,
+  failing the e2e job in its setup before any check runs (it happened on another game repository's release PR). Now the
+  e2e job installs Google Chrome stable (a .deb) and its system libraries and fonts in one step, both from apt, so the
+  whole `python -m playwright install --with-deps chrome` is the retried step: the step "Google Chrome and its system
+  dependencies" writes `/etc/apt/apt.conf.d/80-ci-retries` (`Acquire::Retries "5"`, http and https `Timeout "30"`,
+  `DPkg::Lock::Timeout "300"`, so apt tries each file again and waits for dpkg's lock, which an earlier attempt's
+  apt-get can still hold) and runs the install up to three times (`timeout 270` each, a warning and 15 or 30 seconds'
+  wait between, 15 minutes in all). Only this setup is retried, never a check. The step keeps the job's existing
+  conditions and order; no new cache. No game change, so no new version. *Implementation (Claude):*
+  `.github/workflows/checks.yml`.
+
+- **E-040 · 2026-12-03 · Claude** — **The pedal check waits for what the board draws in the next frame.** PR #82's
+  `e2e` failed at "Connect pedal is offered in the bar" in `scripts/e2e/ge150_pro_pedal.py`, with the same Google
+  Chrome (158.0.8127.107) that passed on main the same day; the same check on unchanged main failed once in three
+  local runs, so neither the workflow change nor Chrome caused it. The board's `status()` writes the bar's text and
+  the notice panel at once, but `drawAll()`, which shows the bar's Connect pedal and switches the chain's module
+  power buttons on or off, runs with the next animation frame. The check waited for "No pedal" and then asked
+  `is_visible()` once, which reads the page at that instant: when the frame had not been drawn yet, the button was
+  still hidden. With animation frames delayed by 300 ms in the browser the old check failed every time.
+  *Implementation (Claude):* those checks use Playwright's `expect(...).to_be_visible()` / `to_be_disabled()`, which
+  wait for the condition (up to 5 s) instead of sampling it, and so does the board's off power button after an
+  unplug, the same kind of check. The board is unchanged: one frame between the bar's text and its button is not
+  visible to a player, and drawing once per frame keeps the pedal's module-by-module reports cheap.
+
+- **E-041 · 2026-12-03 · Claude** — **The apt retry of the browser's system packages, hardened (E-039).** A review of
+  E-039's step "Google Chrome and its system dependencies" found: apt waited up to 300 s for dpkg's lock, longer than a
+  try (`timeout 270`), so a try waiting for the lock of the try before it could never succeed; a try ended mid-install
+  left dpkg interrupted, which apt refuses until `dpkg --configure -a`; the loop also waited after its last try; it
+  always used `sudo`, though a job on a self-hosted runner can run as root; and the `e2e` job's cap was below the step's
+  worst case. Now apt waits at most 120 s for the lock (`DPkg::Lock::Timeout "120"`); each try is `timeout -k 10 270`
+  (killed 10 s after its SIGTERM); before the second and third try the step waits 15, then 30 s and, as root, runs
+  `dpkg --configure -a` and `apt-get -f install -y` (within `timeout -k 5 90`, failures ignored), so dpkg finishes what
+  an ended try left, and the apt-get that try started as root, which `timeout` cannot end, is bounded by apt's own
+  30-second time-outs while the next try waits for its lock; `sudo` is used only when not root
+  (`SUDO=$([ "$(id -u)" = 0 ] || echo sudo)`). The worst case is 3 × 280 s + 45 s + 2 × 95 s, about 18 minutes: the
+  step's cap goes from 15 to 20 minutes and the `e2e` job's from 15 to 35, enough for the setup, the browser, this step
+  and the browser checks with their own caps. E-039 also said Google Chrome came from apt: Playwright's install script
+  downloads Chrome's .deb with curl from dl.google.com, without retries of its own, and only installs it with apt. It
+  downloads afresh into `/tmp` every time, so a copy fetched beforehand would not be used; a failed download fails the
+  try, and the whole install is retried. The workflow's comment says so now. Only this setup is retried, never a check.
+  No game change, so no new version. *Implementation (Claude):* `.github/workflows/checks.yml`.
+
+- **E-042 · 2026-12-05 · Klaus** — **Every release to production gets a GitHub release, whose notes start with a
+  summary of the commits.** Klaus: "yes, add GitHub releases to the game repos too", following the cluster's rule that
+  games-service already follows (games-service D-386, after Tasker): the notes list the commits since the previous
+  release, each subject in bold with its explanation (the commit message) below it, and a link comparing the two
+  versions, at the top; then "Verified at release". Existing history stays as it is; there were no releases here
+  before. *Implementation (Claude):* `.github/workflows/release.yml` runs on every push to `production` (a merged
+  release PR; by hand too, for a production commit without a release), on GitHub's runner whatever `CI_RUNNER` says,
+  since it needs only git, jq and gh. It checks out the whole history (`fetch-depth: 0`), tags production's commit
+  `vYYYY.MM.DD.N` (UTC date; N one more than the highest of that day's releases and tags; a tag is never reused, and a
+  commit that already has a release tag gets no second one) and titles the release with the tag and the game's version
+  (`games/*/manifest.json`). `scripts/release-notes.sh` writes the notes with Tasker's `section`: "Changes to the
+  game" (commits touching `games/`), then "Tests, documentation and development", oldest first; merge commits are left
+  out, and so are the Co-Authored-By, Claude-Session and Signed-off-by lines, in any case (squash merges write
+  "Co-authored-by"). Then the comparison with the previous release; the first release compares with production's
+  commit before its push (`github.event.before`, else the merge's first parent), so it lists only its own commits.
+  "Verified at release" holds what the workflow itself can see: whether production's files are exactly those of the
+  merged release PR's head, and whether that head is still `main`; each game's version and whether it changed; the
+  check runs of the release PR's head (name and conclusion, or "none found"); when, and by which run. The script runs
+  locally with stub values (its header says how). Tested by rendering the notes of the last production merge (release
+  PR #81) against the one before it. No release or tag is made by hand. No game change, so no new version.

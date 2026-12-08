@@ -3,8 +3,8 @@
 [![PR checks](https://github.com/klaushofrichter/ge150pro-game/actions/workflows/checks.yml/badge.svg)](https://github.com/klaushofrichter/ge150pro-game/actions/workflows/checks.yml)
 [![Dependabot](https://img.shields.io/badge/dependabot-enabled-025E8C?logo=dependabot&logoColor=white)](https://github.com/klaushofrichter/ge150pro-game/security/dependabot)
 
-<!-- No release badge: this repository cuts no releases; tables run whatever the production branch holds, and the game's
-     calendar version is in games/ge150-pro/manifest.json. -->
+<!-- No release badge: tables run whatever the production branch holds; the GitHub releases (E-042) record what went
+     there, and the game's calendar version is in games/ge150-pro/manifest.json. -->
 
 **New to Game Table?** The website shows what it is: [games.skylar.technology](https://games.skylar.technology).
 Questions and answers about getting started, building and changing games, and playing them:
@@ -113,7 +113,8 @@ PATH=$PWD/.venv/bin:$PATH E2E_BROWSER=chrome scripts/e2e/run-all.sh e2e-out   # 
 ```
 
 Branching: feature branch → PR into `main` → release PR `main` → `production`; tables install the game from
-`production`. Guidance for agents: [`CLAUDE.md`](CLAUDE.md).
+`production`. Each push to `production` makes a GitHub release, `vYYYY.MM.DD.N`, whose notes list the commits since the
+previous release and what `release.yml` verified (`scripts/release-notes.sh`, E-042). Guidance for agents: [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 
