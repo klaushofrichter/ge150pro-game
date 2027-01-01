@@ -522,7 +522,7 @@ export function mount(root, ctx) {
     later(async () => {
       const c = view?.configs.find((x) => x.trigger === index);
       // on the preset the footswitch chose, even if a phone command queued earlier selected another one meanwhile
-      if (c) await applyConfig({ ...c, preset: index }, current !== index ? false : true);
+      if (c) await applyConfig({ ...c, preset: index }, current === index);
       if (plays()) ctx.act(playerSeat(), "switched", c ? { index, config: c.id } : { index });
     });
   }

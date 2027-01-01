@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(1, os.path.join(ROOT, ".games-service", "scripts", "e2e"))
 from playwright.sync_api import sync_playwright  # noqa: E402
 from common import errors, start_table, wait, watch  # noqa: E402
-from game_check import FAKE, sent  # noqa: E402
+from game_check import FAKE, launch, sent  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "e2e-out"
 os.makedirs(OUT, exist_ok=True)
@@ -57,8 +57,7 @@ def main():
     proc = start_table(PORT, TABLE_KEY="k", GAMES_DIR=os.path.join(ROOT, "games"), PUBLIC_URL=BASE)
     try:
         with sync_playwright() as p:
-            channel = "chrome" if os.environ.get("E2E_BROWSER") == "chrome" else None
-            browser = p.chromium.launch(channel=channel)
+            browser = launch(p)
             ctx = browser.new_context(viewport={"width": 1920, "height": 1080})
             ctx.set_default_timeout(6000)
             ctx.add_init_script(FAKE)

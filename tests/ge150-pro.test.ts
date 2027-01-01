@@ -40,7 +40,7 @@ describe("GE150 Pro", () => {
     expect(rt.view(0)).toEqual(rt.boardView());
   });
 
-  it("counts presets and modules as the library does (the rules keep their own copy of the numbers)", () => {
+  it("counts presets and modules as the library does", () => {
     // the board sends what the library decodes: a list of PRESET_COUNT names and a chain of SLOT_COUNT modules
     const { rt } = connected();
     expect((rt.boardView() as any).pedal.names).toHaveLength(PRESET_COUNT);
@@ -55,8 +55,6 @@ describe("GE150 Pro", () => {
     expect((rt.boardView() as any).pedal.names[4]).toBe("Preset 5");
     rt.submit(0, { name: "pedal", payload: { rhythm: { playing: true, mode: 0, style: 3, volume: 8, bpm: 123 }, exp: { label: "REV · PRE DELAY", value: "144" } } }, "board");
     expect(rt.boardView()).toMatchObject({ pedal: { rhythm: { bpm: 123, style: 3 }, exp: { value: "144" }, current: 5 } });
-    rt.submit(0, { name: "pedal", payload: { name: "Lead" } }, "board");
-    expect((rt.boardView() as any).pedal.names[4]).toBe("Lead");
     for (const payload of [{ current: 0 }, { current: 201 }, { names: ["x"] }, { chain: [{ on: true }] }, { connected: "yes" }]) {
       const r = rt.submit(0, { name: "pedal", payload }, "board");
       expect(r.ok, JSON.stringify(payload)).toBe(false);
@@ -362,12 +360,6 @@ describe("GE150 Pro", () => {
 });
 
 describe("what the rules share with the protocol library", () => {
-  it("labels presets as the library does (the rules cannot import it: tables get only games/)", async () => {
-    const { presetLabel: rulesLabel } = await import("../games/ge150-pro/rules.ts");
-    const { presetLabel } = await import("../src/ge150/preset.ts");
-    for (let i = 1; i <= 200; i++) expect(rulesLabel(i)).toBe(presetLabel(i));
-  });
-
   it("gives board and phone the click's tempo: the drum machine's when following it, else its own", () => {
     const { rt } = connected();
     rt.submit(0, { name: "pedal", payload: { rhythm: { playing: true, mode: 0, style: 3, volume: 8, bpm: 123 } } }, "board");

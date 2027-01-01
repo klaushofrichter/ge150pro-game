@@ -20,8 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(1, os.path.join(ROOT, ".games-service", "scripts", "e2e"))
 from playwright.sync_api import sync_playwright  # noqa: E402
-from common import errors, pick_game, start_table, wait  # noqa: E402
-from game_check import CHECK, TableCheck, sent  # noqa: E402
+from common import errors, start_table, wait  # noqa: E402
+from game_check import CHECK, TableCheck, launch, sent  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "e2e-out"
 os.makedirs(OUT, exist_ok=True)
@@ -46,9 +46,7 @@ def main():
     proc = start_table(PORT, TABLE_KEY=KEY, GAMES_DIR=os.path.join(ROOT, "games"), PUBLIC_URL=BASE)
     try:
         with sync_playwright() as p:
-            # Tables run Google Chrome; E2E_BROWSER=chrome (as in CI) uses it instead of Playwright's Chromium.
-            channel = "chrome" if os.environ.get("E2E_BROWSER") == "chrome" else None
-            browser = p.chromium.launch(channel=channel, args=["--autoplay-policy=no-user-gesture-required"])
+            browser = launch(p, "--autoplay-policy=no-user-gesture-required")
             board = T.board(browser)
             board.wait_for_selector("button.tile")
             deck = phone(browser, "Klaus", 320, 568)
@@ -67,25 +65,17 @@ def main():
                     return [c["id"] for c in a("GET", "/game-data/ge150-pro")["data"].get("configs", [])]
                 except Exception:
                     return []
-            pick_game(board, "ge150-pro")
-            if board.locator(".dialog [data-x=yes]").count():
-                board.locator(".dialog [data-x=yes]").click()
-            time.sleep(0.4)
-            deck.click("#ready")
-            time.sleep(0.4)
-            a("POST", "/game/start")
+
+            T.start(board, deck)
             st = a("GET", "/state")
             seat = next(x for x in st["players"] if x["name"] == "Klaus")["seat"]
             assert st["seatEdges"][seat] == "south", f"the player sits {st['seatEdges'][seat]}, not south"
 
             # The board connects by itself (a pedal granted before) and loads the presets.
-            board.wait_for_selector(".gp-root")
             wait(lambda: board.locator(".gp-dot[data-state=on]").count(), 20, "the board to connect to the pedal")
             wait(lambda: "Preset 5" in board.locator(".gp-name").inner_text(), 10, "the board to show the current preset")
             assert board.locator(".gp-label").inner_text() == "2A", board.locator(".gp-label").inner_text()
             assert board.locator(".gp-notice").is_hidden(), "no notice once the pedal is connected and supported"
-            if deck.locator("#tab-game").count():
-                deck.locator("#tab-game").click()
             wait(lambda: "Preset 5" in deck.locator(".gd-name").inner_text(), 10, "the phone to show the current preset")
             shot(board, "board")
             # The settings window during the game (games-service D-326): the running board's items, with Connect the
