@@ -39,6 +39,9 @@ export interface CompatResult {
   wrong: string[];
 }
 
+/** An answer whose size is not the supported firmware's: nothing in it can be read safely. */
+export const wrongSize = (m: Message): boolean => !!EXPECTED[m.cmd] && m.payload.length !== EXPECTED[m.cmd].bytes;
+
 /** Collects the pedal's answers during connect and says whether they are the supported firmware's. */
 export class ConnectCheck {
   private seen = new Map<number, number>();
@@ -48,7 +51,7 @@ export class ConnectCheck {
   push(m: Message) {
     const e = EXPECTED[m.cmd];
     if (!e) return;
-    if (m.payload.length !== e.bytes) {
+    if (wrongSize(m)) {
       this.bad.push(`${e.name}: ${m.payload.length} bytes, expected ${e.bytes}`);
       return;
     }

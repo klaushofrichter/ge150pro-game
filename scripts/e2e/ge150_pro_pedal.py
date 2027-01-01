@@ -83,6 +83,8 @@ def main():
             board.evaluate("() => window.__pedal.unplug()")
             wait(lambda: "disconnected" in conn(board), 5, "the board to say the pedal was disconnected")
             wait(lambda: "disconnected" in phone_status(deck), 5, "the phone to say the pedal was disconnected")
+            time.sleep(1)  # the updates that follow look for a pedal again: the message stays (E-045)
+            assert "disconnected" in conn(board) and "disconnected" in phone_status(deck), conn(board)
             deck.locator(".gd-tab[data-tab=play]").click()
             expect(deck.locator(".gd-next"), "the phone's ◀ ▶ are off without a pedal").to_be_disabled()
             expect(board.locator(".gp-power[data-power='0']"), "the board's controls are off without a pedal").to_be_disabled()

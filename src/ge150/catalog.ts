@@ -1,4 +1,5 @@
 import data from './catalog.json' with { type: 'json' };
+import type { ModuleState } from './preset.ts';
 
 /** `pos` is the index of the value in the module record (ModuleState.values). */
 export type ParamSpec =
@@ -47,4 +48,20 @@ export function formatValue(p: ParamSpec, raw: number): string {
 
 export function model(slot: number, type: number): Model | undefined {
   return catalog.slots[slot]?.models[type];
+}
+
+/**
+ * A module state as the pedal can have it, from one of unknown origin (a file, a phone): null for a model the slot does
+ * not have; values outside the model's ranges are moved to the nearest the pedal knows. A position the model does not
+ * use may hold what another model of the slot left there, so it stays within what the slot's models use (E-045).
+ */
+export function withinCatalog(slot: number, m: ModuleState): ModuleState | null {
+  const used = model(slot, m.type)?.params;
+  if (!used) return null;
+  const values = m.values.map((v, pos) => {
+    const own = used.find((p) => p.pos === pos);
+    const [lo, hi] = own ? rawRange(own) : [0, Math.max(0, ...catalog.slots[slot]!.models.flatMap((x) => x.params).filter((p) => p.pos === pos).map((p) => rawRange(p)[1]))];
+    return Math.min(hi, Math.max(lo, v));
+  });
+  return { ...m, values };
 }
