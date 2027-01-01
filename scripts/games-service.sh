@@ -30,5 +30,10 @@ else
   git -C "$DIR" checkout --quiet --detach FETCH_HEAD
   echo "games-service $REF at $(git -C "$DIR" rev-parse --short HEAD)"
 fi
-# Its own dependencies (zod, ws, jszip, …) for the host code the tests import.
-[ -d "$DIR/node_modules" ] && [ "${FORCE_NPM_CI:-0}" != 1 ] || (cd "$DIR" && npm ci --no-audit --no-fund --loglevel=error)
+# Its own dependencies (zod, ws, jszip, …) for the host code the tests import: installed when they are missing, and
+# again when the checkout moved to a commit with another lockfile (E-045; a local checkout's are its owner's).
+STAMP="$DIR/node_modules/.installed-package-lock.json"
+if [ "${FORCE_NPM_CI:-0}" = 1 ] || [ ! -d "$DIR/node_modules" ] || { [ ! -L "$DIR" ] && ! cmp -s "$DIR/package-lock.json" "$STAMP"; }; then
+  (cd "$DIR" && npm ci --no-audit --no-fund --loglevel=error)
+  cp "$DIR/package-lock.json" "$STAMP"
+fi

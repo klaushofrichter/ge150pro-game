@@ -137,6 +137,8 @@ export function mount(root, ctx) {
   /** The configuration whose details are open. */
   let openId = null;
   let favs = loadFavs();
+  /** An entry of the favorites is being dragged: the list is not drawn meanwhile, the drag moves its rows (E-045). */
+  let sorting = false;
 
   import(ctx.assetUrl("ge150.js") + VERSIONED).then((m) => {
     lib = m;
@@ -225,6 +227,7 @@ export function mount(root, ctx) {
 
   /** The favorites (E-031): label, name, a badge for the playing preset's unsaved changes; − removes, ⋮⋮ sorts. */
   function drawFavs(can) {
+    if (sorting) return;
     const p = view.pedal;
     const rows = favs.map((i) => {
       const on = i === p.current;
@@ -379,8 +382,9 @@ export function mount(root, ctx) {
   // sorting: drag an entry by its grip; the others make room as it passes
   $(".gd-favs").addEventListener("pointerdown", (e) => {
     const grip = e.target.closest(".gd-fav-grip");
-    if (!grip) return;
+    if (!grip || sorting) return;
     e.preventDefault();
+    sorting = true;
     const row = grip.closest(".gd-fav"), list = $(".gd-favs");
     row.classList.add("lifted");
     // (on the window, not captured by the grip: moving the row in the page would drop a capture)
@@ -399,9 +403,11 @@ export function mount(root, ctx) {
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
       row.classList.remove("lifted");
+      sorting = false;
       const order = [...list.querySelectorAll(".gd-fav")].map((r) => Number(r.dataset.index));
       list.dataset.html = ""; // (drawn again from the new order)
-      setFavs(order);
+      // (one added or removed meanwhile, with another finger, stays so)
+      setFavs([...order.filter((i) => favs.includes(i)), ...favs.filter((i) => !order.includes(i))]);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);

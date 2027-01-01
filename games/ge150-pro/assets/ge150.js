@@ -262,6 +262,16 @@ function formatValue(p, raw) {
 function model(slot, type) {
   return catalog.slots[slot]?.models[type];
 }
+function withinCatalog(slot, m) {
+  const used = model(slot, m.type)?.params;
+  if (!used) return null;
+  const values = m.values.map((v, pos) => {
+    const own = used.find((p) => p.pos === pos);
+    const [lo, hi] = own ? rawRange(own) : [0, Math.max(0, ...catalog.slots[slot].models.flatMap((x) => x.params).filter((p) => p.pos === pos).map((p) => rawRange(p)[1]))];
+    return Math.min(hi, Math.max(lo, v));
+  });
+  return { ...m, values };
+}
 
 // src/ge150/exp.ts
 var ExpCmd = {
@@ -352,6 +362,7 @@ var EXPECTED = {
   [ExpCmd.FUNCTION]: { name: "EXP function", bytes: 3 * 2 },
   ...Object.fromEntries(Array.from({ length: SLOT_COUNT }, (_, s) => [Cmd.MODULE_BASE + s, { name: `module ${s}`, bytes: MODULE_BYTES }]))
 };
+var wrongSize = (m) => !!EXPECTED[m.cmd] && m.payload.length !== EXPECTED[m.cmd].bytes;
 var ConnectCheck = class {
   seen = /* @__PURE__ */ new Map();
   bad = [];
@@ -359,7 +370,7 @@ var ConnectCheck = class {
   push(m) {
     const e = EXPECTED[m.cmd];
     if (!e) return;
-    if (m.payload.length !== e.bytes) {
+    if (wrongSize(m)) {
       this.bad.push(`${e.name}: ${m.payload.length} bytes, expected ${e.bytes}`);
       return;
     }
@@ -388,6 +399,7 @@ var GE150Pro = class _GE150Pro {
   check = new ConnectCheck();
   checkTimer;
   verdict = null;
+  closed = false;
   /** Who waits for an answer to `B0` (the last module report), in request order. */
   answers = [];
   constructor(dev) {
@@ -417,12 +429,14 @@ var GE150Pro = class _GE150Pro {
   /** Opens the device, sends the connect sequence and starts the connect check (`checked` reports the outcome). */
   async open() {
     if (!this.dev.opened) await this.dev.open();
+    if (this.closed) return this.dev.close();
     this.dev.addEventListener("inputreport", this.onReport);
     navigator.hid.addEventListener("disconnect", this.onDisconnect);
     this.checkTimer = setTimeout(() => this.decide(this.check.result()), CHECK_MS);
-    for (const m of handshake()) await this.send(m);
+    for (const m of handshake()) if (!this.closed) await this.send(m);
   }
   async close() {
+    this.closed = true;
     this.detach();
     if (this.dev.opened) await this.dev.close();
   }
@@ -449,7 +463,8 @@ var GE150Pro = class _GE150Pro {
   };
   dispatch(m) {
     const p = m.payload;
-    if (m.cmd === Cmd.PRESET_DUMP) this.emit("preset", decodePreset(p));
+    if (wrongSize(m)) {
+    } else if (m.cmd === Cmd.PRESET_DUMP) this.emit("preset", decodePreset(p));
     else if (m.cmd === Cmd.STORE_ACK) this.emit("stored", p[0]);
     else if (m.cmd === Cmd.PRESET_CHANGED) {
       this.emit("current", p[0]);
@@ -547,5 +562,6 @@ export {
   rawFraction,
   rawRange,
   styleName,
+  withinCatalog,
   withoutPedalMove
 };

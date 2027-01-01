@@ -429,3 +429,38 @@ Records are history: an older record is not edited when a newer one changes it. 
   change, so no new version.
 
 - **E-044 · 2026-12-28 · Klaus** — **The game brings its own poster for the table's new lobby** (games-service D-509): a wide picture for the lobby facing north or south, a square one for east or west, a small one for its card, and a line, in the manifest's `poster`. Klaus: "we want the games to provide their own artwork as part of the manifest". Made with Higgsfield from a description of the game's own world; in `assets/lobby/`. A table without the new lobby ignores them.
+
+- **E-045 · 2027-01-01 · Claude** — **Fixes from a code review of the whole repository.** No command is new: where a fix
+  touches what the pedal receives, it is left out, comes at another moment, or carries the right value.
+  (1) **Sorting the phone's favorites while the pedal reports something** (an edit, a footswitch) drew the list anew
+  under the finger: the dragged entry was then kept twice, and with 12 favorites the last one was lost. The list is not
+  drawn while an entry is dragged; a favorite added or removed meanwhile with another finger stays so. (2) **The board
+  stopped drawing when the seat came back to a player at the table** after a remote player had it: the faders had been
+  taken away but still counted as drawn. They are built again. (3) **The phone shows the board's whole sentence about the
+  pedal**: the rules cut it at 120 characters, in the middle of the web editor's address after Disconnect and before
+  the end of the unsupported-firmware text; the limit is 300 now. (4) The move list names the tempo the click plays, the
+  drum machine's while the click follows it, not the click's own. (5) **Configurations renamed or removed by a remote
+  player are kept by the table**: the table's own board writes its copy whoever has the seat, and a remote board, which
+  may only read, no longer tries. (6) "No pedal chosen" and "Pedal disconnected" stay until something changes; the next
+  update replaced them with "No pedal". (7) The library does not decode an answer of another size than the supported
+  firmware's: a shorter preset body threw 200 errors and was refused only after 8 seconds, without saying why; it is
+  refused at once. (8) The daily games-service pin opens the pull request for a branch an earlier run pushed before it
+  failed; it took such a branch as done until the next release. (9) `scripts/games-service.sh` installs games-service's
+  dependencies again when its lockfile changed. (10) The README describes the phone's tabs as they are since E-031.
+  What the board does with the pedal: (11) **Save preset… and Save and switch store only the preset they asked about**;
+  a footswitch pressed while the window was open had the other preset's slot written. (12) **Save and switch switches
+  only once the pedal has confirmed the save**, for the phone as well; else the board says so and the changes stay.
+  (13) An edit right after a selection, or while a save is on its way, stays on the board and keeps its mark: the board
+  takes as stored what it sent, and a read of the playing preset no longer puts the stored one back. (14) **On a board
+  turned to a north player the faders follow the finger**; they moved against it. (15) A remote player's own board
+  leaves a pedal on that computer alone (E-002). (16) A board whose game ended while the device chooser was open no
+  longer connects, and the chooser closed without a choice after Disconnect does not take the pedal back. (17) **A
+  configuration holds only models and values the pedal has** (the catalog's): one with an unknown model is refused, a
+  value beyond its range is moved to the end of it. (18) Save configuration… keeps the preset and the sound its window
+  was opened for. (19) Quick presses of the phone's ▶ all count, and a footswitch pressed while the table could not be
+  reached is reported afterwards.
+  *Checks:* `tests/ge150-pro.test.ts` (every sentence the board says, the click's description), `tests/compat.test.ts`
+  (the short preset body), `.github/scripts/games-service-pin.test.sh` (the branch left behind),
+  `scripts/e2e/ge150_pro.py` (an edit on the board during a drag, the whole sentence on the phone) and
+  `ge150_pro_pedal.py` ("Pedal disconnected" stays); for (11) to (19) `scripts/e2e/ge150_pro_board.py`, new: the board
+  alone with the simulated pedal, each of its steps failing with the board as it was, and `tests/ge150-pro.test.ts`.

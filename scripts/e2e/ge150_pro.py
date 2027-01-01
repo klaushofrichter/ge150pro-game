@@ -286,7 +286,11 @@ def main():
             top = deck.locator(".gd-fav").nth(0).bounding_box()
             deck.mouse.move(g["x"] + g["width"] / 2, g["y"] + g["height"] / 2)
             deck.mouse.down()
-            deck.mouse.move(g["x"] + g["width"] / 2, top["y"] + 4, steps=8)
+            deck.mouse.move(g["x"] + g["width"] / 2, top["y"] + top["height"] - 4, steps=4)
+            # E-045: the pedal's reports during the drag (here an edit marks 2B as modified) leave the list alone
+            board.locator(".gp-power[data-power='1']").click()
+            wait(lambda: deck.locator(".gd-name").inner_text().endswith("*"), 5, "the unsaved mark on the phone")
+            deck.mouse.move(g["x"] + g["width"] / 2, top["y"] + 4, steps=4)
             deck.mouse.up()
             wait(lambda: order() == ["2B", "2A"], 5, "2B sorted to the top")
             assert deck.evaluate("() => localStorage.getItem('ge150-pro.favorites')") == '["2B","2A"]'
@@ -421,6 +425,7 @@ def main():
             board.locator(".gp-sheet .gp-yes").click()
             wait(lambda: board.locator(".gp-conn-text").inner_text() == "Disconnected", 5, "the board to let go of the pedal")
             wait(lambda: "Disconnected" in deck.locator(".gd-status-text").inner_text(), 5, "the phone to see it")
+            assert deck.locator(".gd-status-text").inner_text().endswith("to connect again."), "the whole sentence (E-045)"
             time.sleep(1.5)  # updates arrive meanwhile: the board does not connect again by itself
             assert "github.io/ge150pro-editor" in board.locator(".gp-notice-text").inner_text(), "the web editor's address"
             assert "CALIBRATE" in board.locator(".gp-req").inner_text(), "the calibration note"
