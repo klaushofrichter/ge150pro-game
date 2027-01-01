@@ -4,7 +4,7 @@
 // commands the phone asks the board to carry out, and the table's click track. No chance and no secrets: every view
 // is the same.
 import { count, defineGame, list, type GameContext, type SeatInfo, type StepDescription, type StepInfo } from "@game-table/sdk";
-import { withinCatalog } from "./assets/ge150.js";
+import { PRESET_COUNT as PRESETS, presetLabel, SLOT_COUNT as SLOTS, withinCatalog } from "./assets/ge150.js";
 
 /** One effect module as the pedal stores it: switch, model (0-based) and ten raw values. */
 export interface ModuleSnap {
@@ -98,8 +98,6 @@ export interface State {
   confirming: Confirming;
 }
 
-const PRESETS = 200;
-const SLOTS = 9;
 const QUICK_SLOTS = 8;
 const MAX_CONFIGS = 32;
 const MAX_COMMANDS = 16;
@@ -111,15 +109,6 @@ const int = (v: unknown, lo: number, hi: number): number | null =>
   typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
 /** An optional field: null when absent, the number when valid, false when present but invalid. */
 const nullable = (v: unknown, lo: number, hi: number): number | null | false => (v === null || v === undefined ? null : int(v, lo, hi) ?? false);
-
-/**
- * "2A" for preset 5. The library has the same function (src/ge150/preset.ts); the rules keep their own copy because a
- * table installs only the game's folder. tests/ge150-pro.test.ts keeps the two equal.
- */
-export function presetLabel(index: number): string {
-  const i = index - 1;
-  return `${Math.floor(i / 4) + 1}${"ABCD"[i % 4]}`;
-}
 
 /** A module of a configuration: what the board later sends to the pedal, so only models and values it has (E-045). */
 function module(slot: number, v: unknown): ModuleSnap | null {
@@ -203,9 +192,6 @@ function pedalPatch(state: State, p: Record<string, unknown>): Pedal | { reject:
   if ("names" in p) {
     if (!Array.isArray(p.names) || p.names.length !== PRESETS) return { reject: "The preset list is incomplete" };
     next.names = p.names.map((n) => text(n, 16));
-  }
-  if ("name" in p && next.current) {
-    next.names = next.names.map((n, i) => (i === next.current - 1 ? text(p.name, 16) : n));
   }
   if ("chain" in p) {
     const chain = Array.isArray(p.chain) ? p.chain : [];
@@ -297,7 +283,7 @@ export default defineGame<State>({
     };
   },
 
-  onIntent(state, seat, intent, ctx) {
+  onIntent(state, _seat, intent, ctx) {
     if (state.done) return { reject: "The session is over" };
     const p = (intent.payload ?? {}) as Record<string, unknown>;
     switch (intent.name) {

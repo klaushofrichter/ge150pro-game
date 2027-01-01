@@ -6,9 +6,14 @@ own e2e helpers (`common`, from .games-service).
     a, shot, check, phone, problems = T.a, T.shot, T.check, T.phone, T.problems
 """
 import json, os
-from common import api, join_deck, watch
+from common import api, join_deck, pick_game, start_game, watch
 
 FAKE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_pedal.js")).read()
+
+
+def launch(p, *args):
+    """The checks' browser. Tables run Google Chrome; E2E_BROWSER=chrome (as in CI) uses it instead of Playwright's Chromium."""
+    return p.chromium.launch(channel="chrome" if os.environ.get("E2E_BROWSER") == "chrome" else None, args=list(args))
 
 
 def sent(board, cmd):
@@ -81,3 +86,13 @@ class TableCheck:
         watch(page, label)
         page.goto(self.base + "/board/")
         return page
+
+    def start(self, board, deck):
+        """From the lobby into the game with one phone, which then shows the game's tab."""
+        pick_game(board, "ge150-pro")
+        if board.locator(".dialog [data-x=yes]").count():
+            board.locator(".dialog [data-x=yes]").click()
+        start_game([deck], self.a)
+        board.wait_for_selector(".gp-root")
+        if deck.locator("#tab-game").count():
+            deck.locator("#tab-game").click()

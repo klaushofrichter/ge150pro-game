@@ -464,3 +464,5 @@ Records are history: an older record is not edited when a newer one changes it. 
   `scripts/e2e/ge150_pro.py` (an edit on the board during a drag, the whole sentence on the phone) and
   `ge150_pro_pedal.py` ("Pedal disconnected" stays); for (11) to (19) `scripts/e2e/ge150_pro_board.py`, new: the board
   alone with the simulated pedal, each of its steps failing with the board as it was, and `tests/ge150-pro.test.ts`.
+
+- **E-046 · 2027-01-01 · Klaus** — **Simplified after the review.** Klaus: "Do a full repository /code-review and /simplify on the games-service and all games repositories". The pedal gets the same bytes and the screens show the same. The rules take the preset labels and the numbers of presets and modules from the protocol library (`assets/ge150.js`), as they do its catalog since E-045, instead of keeping copies that a test held equal; a report field nobody sent (`name`) is gone. The browser checks share how they start the browser and the game.

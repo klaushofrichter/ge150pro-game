@@ -151,7 +151,7 @@ export function mount(root, ctx) {
     el.dataset.html = markup;
     el.innerHTML = markup;
   };
-  const label = (i) => (i ? (lib ? lib.presetLabel(i) : labelOf(i)) : "");
+  const label = (i) => (i ? labelOf(i) : "");
   const configById = (id) => view?.configs.find((c) => c.id === id);
 
   /** A question in the phone's window: `buttons` ({ label, run, primary?, cls? }) in order, each closes it first. */
@@ -360,8 +360,7 @@ export function mount(root, ctx) {
   });
   $(".gd-info-close").addEventListener("click", () => ($(".gd-info-wrap").hidden = true));
   const stepTarget = (step) => {
-    const n = lib?.PRESET_COUNT ?? PRESETS;
-    return view?.pedal.current ? ((view.pedal.current - 1 + step + n) % n) + 1 : 0;
+    return view?.pedal.current ? ((view.pedal.current - 1 + step + PRESETS) % PRESETS) + 1 : 0;
   };
   $(".gd-prev").addEventListener("click", () => switchFromPhone(stepTarget(-1), "select", { step: -1 }));
   $(".gd-next").addEventListener("click", () => switchFromPhone(stepTarget(1), "select", { step: 1 }));
