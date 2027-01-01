@@ -4,6 +4,7 @@
 // commands the phone asks the board to carry out, and the table's click track. No chance and no secrets: every view
 // is the same.
 import { count, defineGame, list, type GameContext, type SeatInfo, type StepDescription, type StepInfo } from "@game-table/sdk";
+import { PRESET_COUNT as PRESETS, presetLabel, SLOT_COUNT as SLOTS, withinCatalog } from "./assets/ge150.js";
 
 /** One effect module as the pedal stores it: switch, model (0-based) and ten raw values. */
 export interface ModuleSnap {
@@ -97,11 +98,11 @@ export interface State {
   confirming: Confirming;
 }
 
-const PRESETS = 200;
-const SLOTS = 9;
 const QUICK_SLOTS = 8;
 const MAX_CONFIGS = 32;
 const MAX_COMMANDS = 16;
+/** The board's sentence about the connection: the longest it says (Disconnected) is about 180 characters (E-045). */
+const MAX_PEDAL_TEXT = 300;
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max) : "");
 const int = (v: unknown, lo: number, hi: number): number | null =>
@@ -109,20 +110,12 @@ const int = (v: unknown, lo: number, hi: number): number | null =>
 /** An optional field: null when absent, the number when valid, false when present but invalid. */
 const nullable = (v: unknown, lo: number, hi: number): number | null | false => (v === null || v === undefined ? null : int(v, lo, hi) ?? false);
 
-/**
- * "2A" for preset 5. The library has the same function (src/ge150/preset.ts); the rules keep their own copy because a
- * table installs only the game's folder. tests/ge150-pro.test.ts keeps the two equal.
- */
-export function presetLabel(index: number): string {
-  const i = index - 1;
-  return `${Math.floor(i / 4) + 1}${"ABCD"[i % 4]}`;
-}
-
-function module(v: unknown): ModuleSnap | null {
+/** A module of a configuration: what the board later sends to the pedal, so only models and values it has (E-045). */
+function module(slot: number, v: unknown): ModuleSnap | null {
   const m = v as Partial<ModuleSnap> | null;
   if (!m || typeof m.on !== "boolean" || int(m.type, 0, 255) === null || !Array.isArray(m.values) || m.values.length !== 10) return null;
   if (!m.values.every((x) => int(x, 0, 65535) !== null)) return null;
-  return { on: m.on, type: m.type!, values: [...m.values] };
+  return withinCatalog(slot, { on: m.on, type: m.type!, values: m.values });
 }
 
 /** A configuration from a phone or the board, checked field by field; null if it is not one. */
@@ -133,8 +126,8 @@ function parseConfig(v: unknown): Config | null {
   const src = (c.modules ?? {}) as Record<string, unknown>;
   for (const [k, m] of Object.entries(src)) {
     const slot = int(Number(k), 0, SLOTS - 1);
-    const snap = module(m);
-    if (slot === null || !snap || String(slot) !== k) return null;
+    const snap = slot !== null && String(slot) === k ? module(slot, m) : null;
+    if (!snap) return null;
     modules[k] = snap;
   }
   const slot = nullable(c.slot, 0, QUICK_SLOTS - 1), trigger = nullable(c.trigger, 1, PRESETS), preset = nullable(c.preset, 1, PRESETS);
@@ -190,7 +183,7 @@ function pedalPatch(state: State, p: Record<string, unknown>): Pedal | { reject:
     if (typeof p.connected !== "boolean") return { reject: "Unknown connection state" };
     next.connected = p.connected;
   }
-  if ("text" in p) next.text = text(p.text, 120);
+  if ("text" in p) next.text = text(p.text, MAX_PEDAL_TEXT);
   if ("current" in p) {
     const c = int(p.current, 1, PRESETS);
     if (c === null) return { reject: "That is not a preset of the GE150 Pro" };
@@ -199,9 +192,6 @@ function pedalPatch(state: State, p: Record<string, unknown>): Pedal | { reject:
   if ("names" in p) {
     if (!Array.isArray(p.names) || p.names.length !== PRESETS) return { reject: "The preset list is incomplete" };
     next.names = p.names.map((n) => text(n, 16));
-  }
-  if ("name" in p && next.current) {
-    next.names = next.names.map((n, i) => (i === next.current - 1 ? text(p.name, 16) : n));
   }
   if ("chain" in p) {
     const chain = Array.isArray(p.chain) ? p.chain : [];
@@ -227,6 +217,9 @@ function configTags(c: Config): string[] {
   ].filter(Boolean);
 }
 
+/** The click's tempo now: the pedal drum machine's when following it, else its own. */
+const tempoOf = (s: State) => (s.click.follow && s.pedal.rhythm?.bpm ? s.pedal.rhythm.bpm : s.click.bpm);
+
 function view(s: State) {
   return {
     seat: s.seat,
@@ -238,8 +231,7 @@ function view(s: State) {
     shared: s.shared,
     commands: s.commands,
     click: s.click,
-    /** The click's tempo now: the pedal drum machine's when following it, else its own. */
-    tempo: s.click.follow && s.pedal.rhythm?.bpm ? s.pedal.rhythm.bpm : s.click.bpm,
+    tempo: tempoOf(s),
     quickSlots: QUICK_SLOTS,
     confirming: s.confirming,
   };
@@ -263,7 +255,7 @@ function describeStep(step: StepInfo<State>): StepDescription | null {
     case "switched":
       return { text: `selects ${presetLabel(after.pedal.current)} on the pedal` };
     case "click":
-      return { text: after.click.on ? `click at ${after.click.bpm} BPM` : "click off" };
+      return { text: after.click.on ? `click at ${tempoOf(after)} BPM` : "click off" };
     case "finish":
       return { text: "is done playing" };
     default:
@@ -291,7 +283,7 @@ export default defineGame<State>({
     };
   },
 
-  onIntent(state, seat, intent, ctx) {
+  onIntent(state, _seat, intent, ctx) {
     if (state.done) return { reject: "The session is over" };
     const p = (intent.payload ?? {}) as Record<string, unknown>;
     switch (intent.name) {

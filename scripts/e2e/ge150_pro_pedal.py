@@ -11,10 +11,10 @@ import os, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, ".games-service", "scripts", "e2e"))
+sys.path.insert(1, os.path.join(ROOT, ".games-service", "scripts", "e2e"))
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
-from common import errors, pick_game, start_table, wait  # noqa: E402
-from game_check import CHECK, TableCheck  # noqa: E402
+from common import errors, start_table, wait  # noqa: E402
+from game_check import CHECK, TableCheck, launch  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "e2e-out"
 os.makedirs(OUT, exist_ok=True)
@@ -48,22 +48,12 @@ def main():
     proc = start_table(PORT, TABLE_KEY=KEY, GAMES_DIR=os.path.join(ROOT, "games"), PUBLIC_URL=BASE)
     try:
         with sync_playwright() as p:
-            channel = "chrome" if os.environ.get("E2E_BROWSER") == "chrome" else None
-            browser = p.chromium.launch(channel=channel, args=["--autoplay-policy=no-user-gesture-required"])
+            browser = launch(p, "--autoplay-policy=no-user-gesture-required")
 
             # No pedal at the start.
             board = board_with(browser, "board (no pedal)", absent=True)
             deck = phone(browser, "Klaus", 320, 568)
-            pick_game(board, "ge150-pro")
-            if board.locator(".dialog [data-x=yes]").count():
-                board.locator(".dialog [data-x=yes]").click()
-            time.sleep(0.4)
-            deck.click("#ready")
-            time.sleep(0.4)
-            a("POST", "/game/start")
-            board.wait_for_selector(".gp-root")
-            if deck.locator("#tab-game").count():
-                deck.locator("#tab-game").click()
+            T.start(board, deck)
             wait(lambda: "No pedal" in conn(board), 10, "the board to say there is no pedal")
             # The bar's text changes at once, its button with the next drawn frame (E-040): wait for both.
             expect(board.locator(".gp-connect"), "Connect pedal is offered in the bar").to_be_visible()
@@ -83,6 +73,8 @@ def main():
             board.evaluate("() => window.__pedal.unplug()")
             wait(lambda: "disconnected" in conn(board), 5, "the board to say the pedal was disconnected")
             wait(lambda: "disconnected" in phone_status(deck), 5, "the phone to say the pedal was disconnected")
+            time.sleep(1)  # the updates that follow look for a pedal again: the message stays (E-045)
+            assert "disconnected" in conn(board) and "disconnected" in phone_status(deck), conn(board)
             deck.locator(".gd-tab[data-tab=play]").click()
             expect(deck.locator(".gd-next"), "the phone's ◀ ▶ are off without a pedal").to_be_disabled()
             expect(board.locator(".gp-power[data-power='0']"), "the board's controls are off without a pedal").to_be_disabled()

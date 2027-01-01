@@ -1,8 +1,10 @@
 // GE150 Pro's rules on games-service's own runtime: the board's pedal reports, commands from the phone carried out
 // once, configurations (captured, edited, synced from the phone), the footswitch, the click, Finish, exact replay and
 // a player exchanged mid-game.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { loadGame, replaysExactly, seats, start } from "./harness.ts";
+import { loadGame, replaysExactly, ROOT, seats, start } from "./harness.ts";
+import { model, rawRange, withinCatalog } from "../src/ge150/catalog.ts";
 import { PRESET_COUNT, SLOT_COUNT } from "../src/ge150/preset.ts";
 
 const game = await loadGame("ge150-pro");
@@ -38,7 +40,7 @@ describe("GE150 Pro", () => {
     expect(rt.view(0)).toEqual(rt.boardView());
   });
 
-  it("counts presets and modules as the library does (the rules keep their own copy of the numbers)", () => {
+  it("counts presets and modules as the library does", () => {
     // the board sends what the library decodes: a list of PRESET_COUNT names and a chain of SLOT_COUNT modules
     const { rt } = connected();
     expect((rt.boardView() as any).pedal.names).toHaveLength(PRESET_COUNT);
@@ -53,8 +55,6 @@ describe("GE150 Pro", () => {
     expect((rt.boardView() as any).pedal.names[4]).toBe("Preset 5");
     rt.submit(0, { name: "pedal", payload: { rhythm: { playing: true, mode: 0, style: 3, volume: 8, bpm: 123 }, exp: { label: "REV · PRE DELAY", value: "144" } } }, "board");
     expect(rt.boardView()).toMatchObject({ pedal: { rhythm: { bpm: 123, style: 3 }, exp: { value: "144" }, current: 5 } });
-    rt.submit(0, { name: "pedal", payload: { name: "Lead" } }, "board");
-    expect((rt.boardView() as any).pedal.names[4]).toBe("Lead");
     for (const payload of [{ current: 0 }, { current: 201 }, { names: ["x"] }, { chain: [{ on: true }] }, { connected: "yes" }]) {
       const r = rt.submit(0, { name: "pedal", payload }, "board");
       expect(r.ok, JSON.stringify(payload)).toBe(false);
@@ -272,6 +272,49 @@ describe("GE150 Pro", () => {
     expect((rt.boardView() as any)).toMatchObject({ click: { on: true, follow: true }, tempo: 320 });
   });
 
+  it("takes only models and values the pedal has into a configuration, whatever a file holds (E-045)", () => {
+    const { rt } = connected();
+    const values = (v: number) => Array(10).fill(v);
+    const bad = config("bad", { modules: { "2": { on: true, type: 200, values: values(50) } } });
+    expect(rt.submit(0, { name: "capture", payload: { config: bad } }, "board")).toMatchObject({ ok: false });
+    const wild = config("wild", { modules: { "2": { on: true, type: 0, values: values(65535) }, "7": { on: true, type: 0, values: values(0) } } });
+    rt.submit(0, { name: "configs", payload: { list: [bad, wild], replace: true } }, "board");
+    const kept = (rt.boardView() as any).configs;
+    expect(kept.map((c: any) => c.id)).toEqual(["wild"]);
+    for (const [slot, m] of Object.entries<any>(kept[0].modules)) for (const p of model(Number(slot), m.type)!.params) {
+      const [lo, hi] = rawRange(p);
+      expect(m.values[p.pos], `${slot} ${p.name}`).toBeGreaterThanOrEqual(lo);
+      expect(m.values[p.pos], `${slot} ${p.name}`).toBeLessThanOrEqual(hi);
+    }
+    expect(kept[0].modules["2"].values.slice(6)).toEqual([0, 0, 0, 0]); // no AMP model uses these
+    // what the board saves from the pedal stays as it is
+    expect(withinCatalog(1, { on: false, type: 3, values: [100, 0, 50, 0, 0, 0, 0, 0, 0, 0] })).toEqual({ on: false, type: 3, values: [100, 0, 50, 0, 0, 0, 0, 0, 0, 0] });
+  });
+
+  it("keeps the board's longest sentence about the pedal whole for the phone (E-045)", () => {
+    const { rt } = connected();
+    // what the board says by state (STATES in board.js), as status() reports it: "title — text"
+    const src = readFileSync(`${ROOT}/games/ge150-pro/board.js`, "utf8");
+    const said = [...src.matchAll(/\{ title: "([^"]+)",\s*text: (?:"([^"]*)"|`([^`]*)`)/g)].map((m) => `${m[1]} — ${(m[2] ?? m[3]).replace("${MIN_FIRMWARE}", "V2.1.2")}`);
+    expect(said.length).toBe(10);
+    for (const text of said) {
+      rt.submit(0, { name: "pedal", payload: { text } }, "board");
+      expect((rt.boardView() as any).pedal.text).toBe(text.trim());
+    }
+  });
+
+  it("describes the click with the tempo it plays: the drum machine's while following it (E-045)", () => {
+    const { rt } = connected();
+    rt.submit(0, { name: "pedal", payload: { rhythm: { playing: true, mode: 0, style: 3, volume: 8, bpm: 123 } } }, "board");
+    const said = (payload: Record<string, unknown>) => {
+      const before = rt.state;
+      rt.submit(0, { name: "click", payload }, "human");
+      return (game.def.describe as any)({ kind: "intent", accepted: true, intent: { name: "click", payload }, before, after: rt.state }).text;
+    };
+    expect(said({ on: true })).toBe("click at 123 BPM");
+    expect(said({ bpm: 96, follow: false })).toBe("click at 96 BPM");
+  });
+
   it("runs the table's click: start counts a run, tempo and beats in range", () => {
     const { rt } = connected();
     expect(rt.submit(0, { name: "click", payload: { on: true, bpm: 96, beats: 3, follow: false } }, "human")).toEqual({ ok: true });
@@ -317,12 +360,6 @@ describe("GE150 Pro", () => {
 });
 
 describe("what the rules share with the protocol library", () => {
-  it("labels presets as the library does (the rules cannot import it: tables get only games/)", async () => {
-    const { presetLabel: rulesLabel } = await import("../games/ge150-pro/rules.ts");
-    const { presetLabel } = await import("../src/ge150/preset.ts");
-    for (let i = 1; i <= 200; i++) expect(rulesLabel(i)).toBe(presetLabel(i));
-  });
-
   it("gives board and phone the click's tempo: the drum machine's when following it, else its own", () => {
     const { rt } = connected();
     rt.submit(0, { name: "pedal", payload: { rhythm: { playing: true, mode: 0, style: 3, volume: 8, bpm: 123 } } }, "board");

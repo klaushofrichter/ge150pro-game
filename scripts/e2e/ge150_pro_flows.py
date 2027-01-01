@@ -12,10 +12,10 @@ import os, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, ".games-service", "scripts", "e2e"))
+sys.path.insert(1, os.path.join(ROOT, ".games-service", "scripts", "e2e"))
 from playwright.sync_api import sync_playwright  # noqa: E402
-from common import errors, pick_game, start_table, wait  # noqa: E402
-from game_check import CHECK, TableCheck, sent  # noqa: E402
+from common import errors, start_table, wait  # noqa: E402
+from game_check import CHECK, TableCheck, launch, sent  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "e2e-out"
 os.makedirs(OUT, exist_ok=True)
@@ -31,19 +31,6 @@ def open_board(browser, script=None, label="board"):
     return T.board(browser, label, script)
 
 
-def start_game(board, deck):
-    pick_game(board, "ge150-pro")
-    if board.locator(".dialog [data-x=yes]").count():
-        board.locator(".dialog [data-x=yes]").click()
-    time.sleep(0.4)
-    deck.click("#ready")
-    time.sleep(0.4)
-    a("POST", "/game/start")
-    board.wait_for_selector(".gp-root")
-    if deck.locator("#tab-game").count():
-        deck.locator("#tab-game").click()
-
-
 def connected(board):
     wait(lambda: board.locator(".gp-dot[data-state=on]").count(), 20, "the board to connect to the pedal")
     wait(lambda: "Preset" in board.locator(".gp-name").inner_text(), 10, "the current preset on the board")
@@ -53,13 +40,11 @@ def main():
     proc = start_table(PORT, TABLE_KEY=KEY, GAMES_DIR=os.path.join(ROOT, "games"), PUBLIC_URL=BASE)
     try:
         with sync_playwright() as p:
-            # Tables run Google Chrome; E2E_BROWSER=chrome (as in CI) uses it instead of Playwright's Chromium.
-            channel = "chrome" if os.environ.get("E2E_BROWSER") == "chrome" else None
-            browser = p.chromium.launch(channel=channel, args=["--autoplay-policy=no-user-gesture-required"])
+            browser = launch(p, "--autoplay-policy=no-user-gesture-required")
             board = open_board(browser)
             board.wait_for_selector("button.tile")
             deck = phone(browser, "Klaus", 320, 568)
-            start_game(board, deck)
+            T.start(board, deck)
             connected(board)
 
             # Save preset…: Cancel sends nothing; Save writes the slot and clears the unsaved mark.
@@ -169,7 +154,7 @@ def main():
             a("POST", "/game/close", {})
             wait(lambda: a("GET", "/state")["phase"] == "idle", 10, "the lobby")
             board.wait_for_selector("button.tile")
-            start_game(board, deck)
+            T.start(board, deck)
             connected(board)
             wait(lambda: deck.locator(".gd-slot:not(.empty)").count() == 1, 10, "the stored configuration in the next game")
             assert deck.locator(".gd-slot:not(.empty) b").inner_text() == config_name

@@ -45,6 +45,13 @@ describe("the connect check", () => {
     expect(sent()).toBe(before);
   });
 
+  it("refuses a firmware with a shorter preset body at once, without reading it (E-045)", async () => {
+    const { dev, result } = await connectTo({ firmware: "short" });
+    expect(result.ok).toBe(false);
+    expect(result.wrong).toEqual(["preset dump: 240 bytes, expected 245"]);
+    expect(dev.supported).toBe(false);
+  });
+
   it("lists what is missing while answers are still out (or never come)", () => {
     const c = new ConnectCheck();
     c.push({ cmd: 0x32, payload: new Uint8Array(12) });

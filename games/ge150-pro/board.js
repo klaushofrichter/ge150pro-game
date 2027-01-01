@@ -127,10 +127,14 @@ export function mount(root, ctx) {
   let selected = 2; // module slot open in the editor
   let bank = 1, tab = "presets";
   let lastDone = 0, lastAcked = 0; // the last command carried out by this board, and the last one reported done
+  let started = 0; // the last command this board began (the ones up to lastDone wait their turn)
+  let unsavedStop = 0; // a save for the phone that failed: the switch it came with (this command) is left out
   let busy = Promise.resolve();
   let pending = {}, reportTimer = null;
-  /** This board's "save before switching?" sheet is open (E-021); a store waiting for the pedal's acknowledgement. */
+  /** This board's "save before switching?" sheet is open (E-021); who waits for the pedal to acknowledge a store. */
   let asking = false, storedWait = null;
+  /** The preset last sent to be stored, until the pedal acknowledges it: that is what its slot holds then. */
+  let storing = null;
   /** A question left open in the view by this board before a reload was closed (sent once, E-021). */
   let leftoverCleared = false;
   /** The player disconnected the pedal (E-025): the board does not connect again by itself. */
@@ -138,13 +142,14 @@ export function mount(root, ctx) {
   const sendTimers = new Map(), sendNext = new Map(), editedAt = new Map();
 
   const playerSeat = () => (view ? view.seat : null);
-  /** This board drives the pedal: the table's own board, for the player sitting at the table (controlSeats). */
-  const plays = () => !!info && !!view && info.controlSeats?.includes(view.seat);
+  /** This board drives the pedal: the table's own board, for the player sitting at the table (controlSeats; a remote
+   * player's own board has their seat there, too: it never does, E-002, E-045). */
+  const plays = () => !!info && !!view && !info.remote && info.controlSeats?.includes(view.seat);
 
   // ---- the table's configurations (E-017) -----------------------------------------------------------------------
   // The configurations are the table's: kept in its game data between games (games-service D-302), shared by everyone
-  // who plays here. The board that drives the pedal brings them to the game once, then keeps the table's copy in step
-  // with the game's. On a table without game data (an older platform) the phone keeps its own, as before (E-006).
+  // who plays here. The board that drives the pedal brings them to the game once, then the table's own board keeps the
+  // table's copy in step with the game's, also while a remote player has the seat (E-045). On a table without game data (an older platform) the phone keeps its own, as before (E-006).
   /** A configuration as it is kept: without what the view adds for showing it. */
   const forTable = (configs) => (configs ?? []).map(({ id, name, slot, trigger, preset, modules }) => ({ id, name, slot, trigger, preset, modules }));
   let tableAsked = false;
@@ -152,9 +157,9 @@ export function mount(root, ctx) {
   let tableWriting = false;
   let tableRetry = null;
   async function syncTable() {
-    if (dead || !ctx.store || !plays() || view.done) return;
+    if (dead || !ctx.store || !view || info?.remote || view.done) return;
     if (!view.shared) {
-      if (tableAsked) return;
+      if (!plays() || tableAsked) return;
       tableAsked = true;
       try {
         // A table that can't be asked just now throws (games-service D-304): asked again with the next update, never
@@ -192,13 +197,25 @@ export function mount(root, ctx) {
     if (!plays() || view?.done) return;
     if (!ready && !("connected" in patch)) return; // nothing about an unchecked pedal reaches the table
     Object.assign(pending, patch);
-    reportTimer ??= setTimeout(() => {
+    sendReports();
+  }
+  /** The phone has asked for more presets than this board has begun to select: the table shows the last one already. */
+  const selectsWait = () => !!view?.commands.some((c) => c.n > started && (c.kind === "select" || (c.kind === "apply" && c.config.preset)));
+  function sendReports() {
+    reportTimer ??= setTimeout(async () => {
       reportTimer = null;
+      if (!plays() || view.done) return void (pending = {});
       // only what the table does not show yet (the rules' current view, so a rejected or reset state is sent again)
       const shown = view?.pedal ?? {};
-      const p = Object.fromEntries(Object.entries(pending).filter(([k, v]) => !(k in shown) || JSON.stringify(v) !== JSON.stringify(shown[k])));
-      pending = {};
-      if (Object.keys(p).length) ctx.act(playerSeat(), "pedal", p);
+      const { current: playing, ...rest } = pending;
+      // the preset waits while the phone's later selections do: reported now, it would set the phone's ▶ back (E-045)
+      const hold = playing !== undefined && selectsWait();
+      const p = Object.fromEntries(Object.entries(hold ? rest : pending).filter(([k, v]) => !(k in shown) || JSON.stringify(v) !== JSON.stringify(shown[k])));
+      pending = hold ? { current: playing } : {};
+      if (!Object.keys(p).length) return;
+      const r = await Promise.resolve(ctx.act(playerSeat(), "pedal", p)).catch(() => null);
+      // not taken (no connection to the table just then): again with the next update, unless there is something newer
+      if (!r?.ok) pending = { ...p, ...pending };
     }, REPORT_MS);
   }
   const chainOf = (mods) => mods.map((m) => ({ on: m.on, type: m.type, values: [...m.values] }));
@@ -242,7 +259,6 @@ export function mount(root, ctx) {
     if (!plays() || dev || opening || dead) return;
     // after Disconnect only a touch connects again, not an update or a hotplug (E-025)
     if (released && !fromTouch) return;
-    released = false;
     opening = true; // before any await: a second call (an update, a hotplug) waits for this one
     // Chrome's device chooser ends fullscreen: back to it once the choice is made (E-026)
     const fs = fullscreenDoc();
@@ -252,16 +268,20 @@ export function mount(root, ctx) {
       if (!navigator.hid) return status("noHid");
       const d = fromTouch ? await lib.GE150Pro.request() : await lib.GE150Pro.previouslyGranted();
       if (!d) {
-        status(fromTouch ? "notChosen" : "noPedal");
+        // (looked for again with every update: what the board said about the missing pedal stays, E-045)
+        status(fromTouch ? "notChosen" : ["notChosen", "unplugged"].includes(state.key) ? state.key : "noPedal");
         return;
       }
+      released = false; // (only now: the chooser closed without a choice leaves the pedal alone)
+      if (dead) return; // the game ended while the chooser was open: this board leaves the pedal alone
       wire(d);
       dev = d;
       ready = false;
       status("loading");
       try {
-        await d.open();
+        await d.open(); // (closed meanwhile, as by destroy: the library sends nothing more)
       } catch {
+        if (dead) return;
         d.close().catch(() => {});
         dev = null;
         status("busy");
@@ -377,8 +397,13 @@ export function mount(root, ctx) {
       stored.set(p.index, p);
       if (p.index === current && !modules) adopt(current);
     });
-    d.on("current", (i) => (peeking && i === current ? undefined : adopt(i)));
-    d.on("switched", (i) => onSwitched(i));
+    // (the answer to a read names the preset this board shows already: taking it from the stored copy again would drop
+    // an edit made since, E-045; a footswitch loads the stored preset, also the same one again)
+    d.on("current", (i) => (i === current && modules ? undefined : adopt(i)));
+    d.on("switched", (i) => {
+      adopt(i);
+      onSwitched(i);
+    });
     d.on("module", (slot, m) => {
       if (!modules) return;
       // a slot edited here moments ago: this report can be the answer to an earlier read, older than the edit
@@ -396,16 +421,18 @@ export function mount(root, ctx) {
       report({ rhythm: r });
     });
     d.on("stored", (i) => {
+      const now = storing?.index === i ? storing : modules && i === current ? asStored(stored.get(i)) : null;
+      if (now) stored.set(i, now); // what was sent, not what plays by now: an edit made meanwhile stays unsaved (E-045)
+      if (now === storing) storing = null;
       storedWait?.(i);
-      if (i === current && modules) {
-        const now = asStored(stored.get(i)); // as storeCurrent sent it
-        stored.set(i, now);
-        // storing also loads the stored values into the sound: put back the value the expression pedal had set
-        const moved = now.modules.findIndex((m, s) => !sameModule(m, modules[s]));
-        if (moved >= 0) {
-          const m = structuredClone(modules[moved]);
-          later(() => d.setModule(moved, m));
-        }
+      if (now && i === current && modules) {
+        // storing also loads the stored values into the sound: put back what differs by now (the value the expression
+        // pedal had set, an edit made meanwhile)
+        now.modules.forEach((m, slot) => {
+          if (sameModule(m, modules[slot])) return;
+          const live = structuredClone(modules[slot]);
+          later(() => d.setModule(slot, live));
+        });
       }
       afterLiveChange();
     });
@@ -467,18 +494,7 @@ export function mount(root, ctx) {
     }
     exp = { ...exp, ...e };
     afterLiveChange();
-    if (e.FUN_SWITCH === 1) await peekLive();
-  }
-
-  /** Read the pedal's live values without taking the preset again from the stored copy (adopt): unsaved edits stay. */
-  let peeking = false;
-  async function peekLive() {
-    peeking = true;
-    try {
-      await dev?.readCurrent();
-    } finally {
-      peeking = false;
-    }
+    if (e.FUN_SWITCH === 1) await dev?.readCurrent();
   }
 
   function afterLiveChange() {
@@ -506,7 +522,7 @@ export function mount(root, ctx) {
     later(async () => {
       const c = view?.configs.find((x) => x.trigger === index);
       // on the preset the footswitch chose, even if a phone command queued earlier selected another one meanwhile
-      if (c) await applyConfig({ ...c, preset: index }, current !== index ? false : true);
+      if (c) await applyConfig({ ...c, preset: index }, current === index);
       if (plays()) ctx.act(playerSeat(), "switched", c ? { index, config: c.id } : { index });
     });
   }
@@ -524,7 +540,7 @@ export function mount(root, ctx) {
     for (const c of view.commands) {
       if (c.n <= lastDone) continue;
       lastDone = c.n;
-      later(() => (c.kind === "select" ? select(c.index) : c.kind === "save" ? savePhoneAsked(c.index) : applyConfig(c.config, false)));
+      later(() => carryOut(c));
     }
     later(() => {
       if (lastDone === lastAcked) return;
@@ -538,14 +554,29 @@ export function mount(root, ctx) {
     busy = busy.then(job).catch(() => {});
   }
 
-  /** The phone's "Save and switch": stores only the preset it asked about (`index`), never one the pedal switched to
-   * meanwhile (E-034). */
-  async function savePhoneAsked(index) {
+  /** One command from the phone. A save comes with the switch that follows it (the next number): if the pedal did not
+   * confirm the save, that switch is left out, as it would discard the changes (E-045). */
+  async function carryOut(c) {
+    started = c.n;
+    if (c.kind === "save") {
+      if (!(await saveAsked(c.index))) unsavedStop = c.n + 1;
+    } else if (c.n === unsavedStop) report({ current }); // (the table shows the preset that was not selected)
+    else if (c.kind === "select") await select(c.index);
+    else await applyConfig(c.config, false);
+  }
+
+  /**
+   * Store the preset a question was about (`index`), never one the pedal switched to meanwhile (E-034, E-045). False
+   * when the changes are still unsaved: the pedal did not confirm. (Switched meanwhile, they are gone: nothing to keep.)
+   */
+  async function saveAsked(index) {
     if (index !== current) {
-      notice(`not saved: the phone asked about ${lib.presetLabel(index)}, the pedal plays ${lib.presetLabel(current)}`);
-      return;
+      notice(`not saved: the question was about ${lib.presetLabel(index)}, the pedal plays ${lib.presetLabel(current)}`);
+      return true;
     }
-    await storeCurrent();
+    if (await storeCurrent()) return true;
+    notice(`the pedal did not confirm that ${lib.presetLabel(index)} was saved`);
+    return false;
   }
 
   async function select(index) {
@@ -734,6 +765,7 @@ export function mount(root, ctx) {
     pw.dataset.power = String(selected);
     const faders = $(".gp-faders");
     if (!mm || !plays()) {
+      delete faders.dataset.key; // the faders are gone: built again when this board plays again (E-045)
       faders.innerHTML = plays() ? `<div class="gp-empty muted">${dev ? "Loading…" : "Connect the pedal to edit its sound."}</div>` : "";
       return;
     }
@@ -828,7 +860,7 @@ export function mount(root, ctx) {
   async function switchFromBoard(target, go) {
     if (!canSwitch() || asking) return;
     if (!prefsOf(info).confirm || !modifiedNow()) return later(go);
-    const from = lib.presetLabel(current), to = target ? lib.presetLabel(target) : from;
+    const index = current, from = lib.presetLabel(index), to = target ? lib.presetLabel(target) : from;
     const name = stored.get(current)?.name?.trim() || from;
     // the question opens only once the rules took it: the phone may be asking already (E-034; the platform shows
     // the rules' reason). `asking` first, so a second tap meanwhile asks nothing.
@@ -849,8 +881,7 @@ export function mount(root, ctx) {
           primary: true,
           run: () =>
             later(async () => {
-              await storeCurrent();
-              await go();
+              if (await saveAsked(index)) await go();
             }),
         },
       ],
@@ -941,11 +972,11 @@ export function mount(root, ctx) {
   function openSave() {
     if (!canEdit()) return;
     // writing a preset slot (C3) always asks first
-    const label = lib.presetLabel(current);
+    const index = current, label = lib.presetLabel(index);
     ask(
       `Save preset ${label}?`,
       `This overwrites the preset stored in slot ${label} on the pedal with the sound it plays now. The pedal keeps it without the table.`,
-      [{ label: `Save to ${label}`, primary: true, run: () => later(storeCurrent) }],
+      [{ label: `Save to ${label}`, primary: true, run: () => later(() => saveAsked(index)) }],
     );
   }
 
@@ -1115,24 +1146,27 @@ export function mount(root, ctx) {
     );
   }
 
-  /** Store the sound the pedal plays now into the current preset's slot, and wait for the pedal to acknowledge it. */
+  /** Store the sound the pedal plays now into the current preset's slot; whether the pedal acknowledged it. */
   async function storeCurrent() {
     const p = stored.get(current);
-    if (!p || !dev) return;
+    if (!p || !dev) return false;
+    storing = asStored(p);
     const acked = new Promise((resolve) => {
-      const timer = setTimeout(resolve, 3000);
-      storedWait = (i) => i === p.index && (clearTimeout(timer), resolve());
+      const timer = setTimeout(resolve, 3000, false);
+      storedWait = (i) => i === p.index && (clearTimeout(timer), resolve(true));
     });
-    await dev.storePreset(asStored(p)).catch(() => {});
-    await acked;
+    const ok = await dev.storePreset(storing).then(() => acked, () => false);
     storedWait = null;
+    return ok;
   }
 
   function openCapture() {
     if (!canEdit()) return;
-    const base = stored.get(current);
+    // the preset and its sound as the sheet shows them, whatever a footswitch selects while it is open (E-045)
+    const index = current, live = structuredClone(modules);
+    const base = stored.get(index);
     const changed = kept().map((m, s) => !base || !sameModule(m, base.modules[s]));
-    const pick = new Set(changed.some(Boolean) ? changed.flatMap((c, s) => (c ? [s] : [])) : modules.flatMap((m, s) => (m.on ? [s] : [])));
+    const pick = new Set(changed.some(Boolean) ? changed.flatMap((c, s) => (c ? [s] : [])) : live.flatMap((m, s) => (m.on ? [s] : [])));
     const quick = Array.from({ length: view.quickSlots }, (_, q) => q);
     let slot = quick.find((q) => !view.configs.some((c) => c.slot === q)) ?? null;
     let trigger = false, withPreset = false;
@@ -1140,13 +1174,13 @@ export function mount(root, ctx) {
     const render = () => `<div class="gp-sheet-head"><div class="gp-sheet-title">Save a configuration</div>
         <button type="button" class="gp-btn gp-close">Cancel</button></div>
       <div class="gp-cap-row"><div class="gp-cap-label">Modules it sets</div><div class="gp-cap-mods">
-        ${modules.map((m, s) => `<button type="button" class="gp-chip ${pick.has(s) ? "on" : ""}" data-mod="${s}">${esc(lib.catalog.slots[s].name)}${changed[s] ? " •" : ""}</button>`).join("")}</div></div>
+        ${live.map((m, s) => `<button type="button" class="gp-chip ${pick.has(s) ? "on" : ""}" data-mod="${s}">${esc(lib.catalog.slots[s].name)}${changed[s] ? " •" : ""}</button>`).join("")}</div></div>
       <div class="gp-cap-row"><div class="gp-cap-label">Quick slot on the phone</div><div class="gp-cap-mods">
         <button type="button" class="gp-chip ${slot === null ? "on" : ""}" data-slot="-1">None</button>
         ${quick.map((q) => `<button type="button" class="gp-chip ${slot === q ? "on" : ""}" data-slot="${q}">${q + 1}${used(q) ? " ↺" : ""}</button>`).join("")}</div></div>
       <div class="gp-cap-row"><div class="gp-cap-label">Options</div><div class="gp-cap-mods">
-        <button type="button" class="gp-chip ${withPreset ? "on" : ""}" data-opt="preset">Select ${esc(lib.presetLabel(current))} first</button>
-        <button type="button" class="gp-chip ${trigger ? "on" : ""}" data-opt="trigger">Apply when ${esc(lib.presetLabel(current))} is chosen with the footswitch</button></div></div>
+        <button type="button" class="gp-chip ${withPreset ? "on" : ""}" data-opt="preset">Select ${esc(lib.presetLabel(index))} first</button>
+        <button type="button" class="gp-chip ${trigger ? "on" : ""}" data-opt="trigger">Apply when ${esc(lib.presetLabel(index))} is chosen with the footswitch</button></div></div>
       <p class="gp-sheet-text muted">• changed from the stored preset. ↺ the slot is taken; this configuration replaces it there.
         The name can be changed on the phone.</p>
       <div class="gp-sheet-btns"><button type="button" class="gp-btn primary gp-yes" ${pick.size || withPreset ? "" : "disabled"}>Save configuration</button></div>`;
@@ -1162,14 +1196,14 @@ export function mount(root, ctx) {
         else if (b.classList.contains("gp-yes")) {
           const n = (view.configs?.length ?? 0) + 1;
           const names = [...pick].map((s) => lib.catalog.slots[s].name.split("/")[0]);
-          const name = `${names.slice(0, 2).join("+") || "Preset"}${names.length > 2 ? "+…" : ""} ${lib.presetLabel(current)}`.slice(0, 24);
+          const name = `${names.slice(0, 2).join("+") || "Preset"}${names.length > 2 ? "+…" : ""} ${lib.presetLabel(index)}`.slice(0, 24);
           const config = {
             id: `c${Date.now().toString(36)}${n}`,
             name,
             slot,
-            trigger: trigger ? current : null,
-            preset: withPreset ? current : null,
-            modules: Object.fromEntries([...pick].sort().map((s) => [String(s), structuredClone(modules[s])])),
+            trigger: trigger ? index : null,
+            preset: withPreset ? index : null,
+            modules: Object.fromEntries([...pick].sort().map((s) => [String(s), live[s]])),
           };
           closeSheet();
           ctx.act(playerSeat(), "capture", { config });
@@ -1245,7 +1279,8 @@ export function mount(root, ctx) {
   /** One drag per finger (pointerId → fader), so two faders move at once on a multitouch screen. */
   const drags = new Map();
   const valueAt = (r, y, p) => {
-    const f = Math.min(1, Math.max(0, (r.bottom - y) / r.height));
+    // (turned to a north player, the track's low end is at the top of the screen)
+    const f = Math.min(1, Math.max(0, (info.rotation === 180 ? y - r.top : r.bottom - y) / r.height));
     const [lo, hi] = lib.rawRange(p);
     return Math.round(lo + f * (hi - lo));
   };
@@ -1349,8 +1384,9 @@ export function mount(root, ctx) {
         }
         if (local && !dev && !opening && !ready) connect(false);
         // commands still in the view were not acknowledged yet: carry them out (each once)
-        if (lastDone === 0 && v.commands.length) lastDone = v.commands[0].n - 1;
+        if (lastDone === 0 && v.commands.length) started = lastDone = v.commands[0].n - 1;
         runCommands();
+        if (Object.keys(pending).length) sendReports(); // (what the table did not take, or what waited)
         // a question this board had open before it was reloaded is gone: said once (the view shows it until then)
         if (!v.confirming) leftoverCleared = false;
         else if (local && v.confirming === "board" && !asking && !leftoverCleared) {

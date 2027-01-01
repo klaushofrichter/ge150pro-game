@@ -6,8 +6,10 @@
 //   window.__pedal.pressGarbled(i) the same, its report damaged once (a bad CRC) and then sent intact
 //   window.__pedal.state    the simulated pedal: current preset, live modules
 (() => {
-  // Options set before this script (Playwright init script): { absent, firmware: "other", busy }.
-  const opts = window.__fakePedalOptions ?? {};
+  // Options set before this script (Playwright init script): { absent, firmware: "other" | "short", busy }.
+  // A check may change these on window.__pedal.opts: { ackMs } holds the acknowledgement of a store back, { noAck }
+  // leaves it out, { choose } is asked (a promise) when the page opens the device chooser.
+  const opts = (window.__fakePedalOptions ??= {});
   const crcTable = new Uint16Array(256).map((_, i) => {
     let c = i << 8;
     for (let k = 0; k < 8; k++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff;
@@ -76,7 +78,7 @@
       reply(0x12, u16(0));
       reply(0x11, u16(0, 0x27dd, 32, 0, 32, 0, 32, 0, 0));
     } else if (cmd === 0xa0) {
-      for (let i = 1; i <= 200; i++) reply(0x20, body(i));
+      for (let i = 1; i <= 200; i++) reply(0x20, opts.firmware === "short" ? body(i).slice(0, 240) : body(i)); // ("short": another preset body)
     } else if (cmd === 0xc1) {
       reply(0x4d, Array(40).fill(0));
       reply(0x41, Array.from({ length: 20 }, () => [..."EMPTY"].map((c) => c.charCodeAt(0)).concat(Array(27).fill(0))).flat());
@@ -103,7 +105,9 @@
       const i = p[0];
       for (let s = 0; s < 9; s++) presets[i - 1].modules[s] = readModule(p, 17 + s * 24);
       presets[i - 1].exp = Array.from({ length: 6 }, (_, k) => p[17 + 9 * 24 + 2 * k] | (p[18 + 9 * 24 + 2 * k] << 8));
-      reply(0x43, [i]);
+      if (opts.noAck) return;
+      if (opts.ackMs) setTimeout(() => reply(0x43, [i]), opts.ackMs);
+      else reply(0x43, [i]);
     } else if (cmd === 0xb4) {
       reply(0x34, [p[0]]);
     } else if (cmd === 0x98 || cmd === 0xb3) {
@@ -164,7 +168,7 @@
       return plugged ? [device] : [];
     },
     async requestDevice() {
-      return plugged ? [device] : [];
+      return plugged && (!opts.choose || (await opts.choose())) ? [device] : [];
     },
     addEventListener(type, fn) {
       hidListeners[type]?.add(fn);
@@ -181,6 +185,7 @@
   window.__pedal = {
     log,
     state,
+    opts,
     /** Pull the USB cable: the browser reports a disconnect. */
     unplug() {
       plugged = false;

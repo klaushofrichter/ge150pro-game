@@ -4,7 +4,7 @@
 // the supported firmware, every write is refused, so no caller can change a pedal the game does not support.
 import { Reassembler, toReports, type Message } from './frame.ts';
 import { Cmd, handshake, isModuleReport, requestCurrent, selectPreset, setModule, storePreset } from './commands.ts';
-import { ConnectCheck, type CompatResult } from './compat.ts';
+import { ConnectCheck, wrongSize, type CompatResult } from './compat.ts';
 import { decodeModule, decodePreset, PRESET_COUNT, SLOT_COUNT, type ExpSettings, type ModuleState, type Preset } from './preset.ts';
 import { decodeRhythm, RhythmCmd, type Rhythm } from './rhythm.ts';
 import { decodeExpReport, ExpCmd, setExpFunction } from './exp.ts';
@@ -49,6 +49,7 @@ export class GE150Pro {
   private check = new ConnectCheck();
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
   private verdict: boolean | null = null;
+  private closed = false;
   /** Who waits for an answer to `B0` (the last module report), in request order. */
   private answers: (() => void)[] = [];
 
@@ -85,13 +86,15 @@ export class GE150Pro {
   /** Opens the device, sends the connect sequence and starts the connect check (`checked` reports the outcome). */
   async open() {
     if (!this.dev.opened) await this.dev.open();
+    if (this.closed) return this.dev.close(); // closed while the browser was opening it: nothing is sent (E-045)
     this.dev.addEventListener('inputreport', this.onReport);
     navigator.hid.addEventListener('disconnect', this.onDisconnect);
     this.checkTimer = setTimeout(() => this.decide(this.check.result()), CHECK_MS);
-    for (const m of handshake()) await this.send(m);
+    for (const m of handshake()) if (!this.closed) await this.send(m);
   }
 
   async close() {
+    this.closed = true;
     this.detach();
     if (this.dev.opened) await this.dev.close();
   }
@@ -123,7 +126,9 @@ export class GE150Pro {
 
   private dispatch(m: Message) {
     const p = m.payload;
-    if (m.cmd === Cmd.PRESET_DUMP) this.emit('preset', decodePreset(p));
+    if (wrongSize(m)) {
+      // not decoded (it would throw or give nonsense); while the connect check runs, it refuses the firmware (E-045)
+    } else if (m.cmd === Cmd.PRESET_DUMP) this.emit('preset', decodePreset(p));
     else if (m.cmd === Cmd.STORE_ACK) this.emit('stored', p[0]);
     else if (m.cmd === Cmd.PRESET_CHANGED) {
       this.emit('current', p[0]);
