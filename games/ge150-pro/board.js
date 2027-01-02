@@ -14,6 +14,7 @@ const REPORT_MS = 150; // reports to the rules are merged for this long (each co
 const SEND_MS = 40; // a fader sends at most once per this interval
 const EDIT_GUARD_MS = 500; // the pedal's reports for a slot edited here this recently are older than the edit
 const NOTICE_MS = 4000; // how long a passing problem shows in the bar
+const PHONE_GONE_MS = 4000; // a phone this long away with its question open: the board asks it (E-047)
 const VOLUMES = [0, 20, 40, 60, 80, 100];
 /** The oldest supported firmware (src/ge150/compat.ts MIN_FIRMWARE; the settings window needs it before the library loads). */
 const MIN_FIRMWARE = "V2.1.2";
@@ -857,15 +858,15 @@ export function mount(root, ctx) {
    * A switch to another preset asked for on the board (`go` carries it out). With the setting on and unsaved changes,
    * the board asks first whether to save them; the phone cannot switch while it asks (E-021).
    */
-  async function switchFromBoard(target, go) {
-    if (!canSwitch() || asking) return;
-    if (!prefsOf(info).confirm || !modifiedNow()) return later(go);
+  async function switchFromBoard(target, go, takeOver = false) {
+    if (!(takeOver ? canEdit() : canSwitch()) || asking) return;
+    if (!takeOver && (!prefsOf(info).confirm || !modifiedNow())) return later(go);
     const index = current, from = lib.presetLabel(index), to = target ? lib.presetLabel(target) : from;
     const name = stored.get(current)?.name?.trim() || from;
     // the question opens only once the rules took it: the phone may be asking already (E-034; the platform shows
     // the rules' reason). `asking` first, so a second tap meanwhile asks nothing.
     asking = true;
-    const r = await Promise.resolve(ctx.act(playerSeat(), "confirm", { from: "board", on: true })).catch(() => null);
+    const r = await Promise.resolve(ctx.act(playerSeat(), "confirm", { from: "board", on: true, ...(takeOver ? { takeOver } : {}) })).catch(() => null);
     if (!asking) return; // closed meanwhile (the pedal switched by itself)
     if (!r?.ok) {
       asking = false;
@@ -886,6 +887,30 @@ export function mount(root, ctx) {
         },
       ],
     );
+  }
+
+  /** The player's phone is gone while its "save before switching?" question is open: nobody could answer it. */
+  const phoneGone = () => plays() && phoneAsks() && info.players.find((p) => p.seat === playerSeat())?.connected === false;
+  /**
+   * The phone stays away for a moment: the board asks its question in its place (E-047), and the phone closes its own when
+   * it is back. Another sheet here comes first. Nothing is saved, lost or switched without an answer.
+   */
+  let goneTimer = null;
+  function watchPhone() {
+    if (phoneGone()) goneTimer ??= setTimeout(takeQuestion, PHONE_GONE_MS);
+    else {
+      clearTimeout(goneTimer);
+      goneTimer = null;
+    }
+  }
+  function takeQuestion() {
+    goneTimer = null;
+    if (dead || !phoneGone()) return;
+    if (asking || !$(".gp-sheet-wrap").hidden) return watchPhone();
+    const w = view.wants, c = w?.config ? view.configs.find((x) => x.id === w.config) : null;
+    if (c) switchFromBoard(c.preset, () => applyConfig(c, false), true);
+    else if (w?.index !== undefined) switchFromBoard(w.index, () => select(w.index), true);
+    else ctx.act(playerSeat(), "confirm", { from: "deck", on: false }); // about a configuration that is gone
   }
 
   function openModels() {
@@ -1393,12 +1418,14 @@ export function mount(root, ctx) {
           leftoverCleared = true;
           ctx.act(playerSeat(), "confirm", { from: "board", on: false });
         }
+        watchPhone();
         syncClick();
         draw();
       });
     },
     destroy() {
       dead = true;
+      clearTimeout(goneTimer);
       clearTimeout(tableRetry);
       clearTimeout(reportTimer);
       clearTimeout(noticeTimer);
