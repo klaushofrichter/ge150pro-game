@@ -42,6 +42,11 @@ def hold(page, loc, ms=800):
     page.mouse.up()
 
 
+# A phone whose connection can be taken away for a while, with its page still open (as one that sleeps).
+SOCKETS = """(() => { const WS = window.WebSocket; window.__sockets = [];
+  window.WebSocket = class extends WS { constructor(...a) { super(...a); window.__sockets.push(this); if (window.__gone) this.close(); } }; })()"""
+
+
 def main():
     proc = start_table(PORT, TABLE_KEY=KEY, GAMES_DIR=os.path.join(ROOT, "games"), PUBLIC_URL=BASE)
     try:
@@ -50,6 +55,9 @@ def main():
             board = T.board(browser)
             board.wait_for_selector("button.tile")
             deck = phone(browser, "Klaus", 320, 568)
+            deck.context.add_init_script(SOCKETS)
+            deck.reload()
+            deck.wait_for_selector(".who h1")
             # A configuration this phone kept in its browser with an earlier version (E-006): with the table's game
             # data (E-017, games-service D-302) it moves to the table once; without, the phone sends it as before.
             old = {"id": "old-phone-config", "name": "From the phone", "slot": 7, "trigger": None, "preset": 9, "modules": {}}
@@ -306,6 +314,22 @@ def main():
             assert board.evaluate("() => window.__pedal.state.current") == start_at, "nothing switched while asking"
             check(deck, "phone question")
             shot(deck, "phone-confirm")
+            # E-047: the phone is gone with its question open: after a moment the board asks it, and nothing switches before
+            # an answer. Back again, the phone has no question any more.
+            here = board.evaluate("() => window.__pedal.state.current")
+            title = deck.locator(".gd-q-title").inner_text()
+            deck.evaluate("() => { window.__gone = true; window.__sockets.forEach((s) => s.close()); }")
+            wait(lambda: board.locator(".gp-sheet .gp-discard").is_visible(), 60, "the board to ask in the phone's place")
+            assert board.locator(".gp-sheet-title").inner_text() == title, "the board asks something else"
+            assert board.evaluate("() => window.__pedal.state.current") == here and sent(board, 0xc3) == stores, "something happened without an answer"
+            shot(board, "board-asks-for-phone")
+            deck.evaluate("() => { window.__gone = false; }")
+            wait(lambda: deck.locator(".gd-q-wrap").is_hidden(), 40, "the phone's question to close")
+            board.locator(".gp-sheet .gp-no").click()
+            wait(lambda: deck.locator(".gd-next").is_enabled(), 10, "the phone free again")
+            assert deck.locator(".gd-name").inner_text().endswith("*"), "Cancel keeps the unsaved changes"
+            deck.locator(".gd-next").click()
+            wait(lambda: deck.locator(".gd-q-wrap").is_visible(), 5, "the phone to ask again")
             deck.locator(".gd-ask-save").click()
             wait(lambda: board.evaluate("() => window.__pedal.state.current") == start_at + 1, 5, "the pedal to switch after saving")
             assert sent(board, 0xc3) == stores + 1, "Save and switch stores the preset once"

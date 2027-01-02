@@ -38,6 +38,8 @@ export type NewCommand = { kind: "select"; index: number } | { kind: "apply"; co
 
 /** Where a "save unsaved changes before switching?" question is open (E-021): the other screen may not switch meanwhile. */
 export type Confirming = "board" | "deck" | null;
+/** What the phone's question is about, so that the board can ask it in the phone's place (E-047): a preset, or a configuration on another one. */
+export type Wanted = { index: number } | { config: string } | null;
 export type Command = NewCommand & { n: number };
 
 export interface PedalRhythm {
@@ -96,6 +98,8 @@ export interface State {
   stats: { recalls: number; applied: number; switched: number; captured: number };
   /** An open "save before switching?" question (E-021). */
   confirming: Confirming;
+  /** While the phone asks: what for. */
+  wants: Wanted;
 }
 
 const QUICK_SLOTS = 8;
@@ -156,8 +160,15 @@ function answered(state: State, p: Record<string, unknown>): State | { reject: s
   if (p.save === true && !("saveIndex" in p)) return { reject: "Which preset to save is missing" };
   const index = "saveIndex" in p ? int(p.saveIndex, 1, PRESETS) : state.pedal.current;
   if (index === null || index !== state.pedal.current) return { reject: "The question was about another preset: the pedal has switched" };
-  const s = state.confirming === "deck" ? { ...state, confirming: null } : state;
+  const s = state.confirming === "deck" ? { ...state, confirming: null, wants: null } : state;
   return p.save === true ? queue(s, { kind: "save", index }) : s;
+}
+
+/** What the phone says its question is about; null for anything else. */
+function wanted(v: unknown): Wanted {
+  const w = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const index = int(w.index, 1, PRESETS);
+  return index !== null ? { index } : typeof w.config === "string" ? { config: w.config.slice(0, 40) } : null;
 }
 
 function queue(state: State, cmd: NewCommand): State {
@@ -234,6 +245,7 @@ function view(s: State) {
     tempo: tempoOf(s),
     quickSlots: QUICK_SLOTS,
     confirming: s.confirming,
+    wants: s.wants,
   };
 }
 
@@ -280,6 +292,7 @@ export default defineGame<State>({
       click: { on: false, bpm: 100, follow: true, beats: 4, run: 0 },
       stats: { recalls: 0, applied: 0, switched: 0, captured: 0 },
       confirming: null,
+      wants: null,
     };
   },
 
@@ -308,7 +321,7 @@ export default defineGame<State>({
         const applied = typeof p.config === "string" && state.configs.some((c) => c.id === p.config);
         return {
           // (a question about switching is moot: the pedal switched by itself)
-          state: { ...state, confirming: null, pedal: { ...state.pedal, current: index }, stats: { ...state.stats, switched: state.stats.switched + 1, applied: state.stats.applied + (applied ? 1 : 0) } },
+          state: { ...state, confirming: null, wants: null, pedal: { ...state.pedal, current: index }, stats: { ...state.stats, switched: state.stats.switched + 1, applied: state.stats.applied + (applied ? 1 : 0) } },
           events: applied ? [{ name: "applied", data: { id: p.config, index } }] : [],
         };
       }
@@ -361,10 +374,12 @@ export default defineGame<State>({
         if (!from || typeof p.on !== "boolean") return { reject: "Unknown question" };
         const now = state.confirming;
         if (p.on) {
-          if (now && now !== from) return { reject: now === "board" ? BOARD_ASKS : "The phone is asking about unsaved changes" };
-          return now === from ? { state } : { state: { ...state, confirming: from } };
+          // the phone is gone with its question open: the board takes the question over (E-047)
+          const over = now === "deck" && from === "board" && p.takeOver === true;
+          if (now && now !== from && !over) return { reject: now === "board" ? BOARD_ASKS : "The phone is asking about unsaved changes" };
+          return now === from ? { state } : { state: { ...state, confirming: from, wants: from === "deck" ? wanted(p.wants) : null } };
         }
-        return now === from ? { state: { ...state, confirming: null } } : { state };
+        return now === from ? { state: { ...state, confirming: null, wants: null } } : { state };
       }
       case "click": {
         const bpm = "bpm" in p ? int(p.bpm, 30, 300) : state.click.bpm;
@@ -439,7 +454,7 @@ export default defineGame<State>({
   onSeatChanged(state, seat) {
     // Another person: the last player's queued commands and counts end. The table's configurations are everyone's
     // who plays here (E-017); on a table without game data they are the player's own, and the phone brings theirs.
-    const fresh = { ...state, player: seat.name, commands: [], confirming: null, stats: { recalls: 0, applied: 0, switched: 0, captured: 0 } };
+    const fresh = { ...state, player: seat.name, commands: [], confirming: null, wants: null, stats: { recalls: 0, applied: 0, switched: 0, captured: 0 } };
     return { state: state.shared ? fresh : { ...fresh, configs: [], synced: false } };
   },
 
